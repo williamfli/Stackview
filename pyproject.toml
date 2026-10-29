@@ -1,0 +1,9 @@
+[project]
+name = "stackview"
+version = "1.0"
+description = "Minimal viewer for HAL-4000 .dax and .zarr microscope movies"
+requires-python = ">=3.12"
+dependencies = ["numpy", "zarr>=3", "numcodecs", "PySide6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

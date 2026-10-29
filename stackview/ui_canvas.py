@@ -1,0 +1,242 @@
+"""Image display widget: fit-to-window, mouse-wheel zoom, drag to pan, cursor tracking.
+
+The image is drawn only where the widget shows it (plus a margin for panning), and only
+every step-th pixel when zoomed out: render_area() says which part of a frame to draw, and
+redraw is sent when the zoom or pan wants another step or leaves the part drawn."""
+import math
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QWidget
+
+
+def to_qimage(image):
+    """('indexed', idx8, lut) or ('rgb', rgb) from Document.render -> QImage (own copy)."""
+    if image[0] == "indexed":
+        _, idx, lut = image
+        idx = np.ascontiguousarray(idx)
+        h, w = idx.shape
+        q = QImage(idx.data, w, h, idx.strides[0], QImage.Format_Indexed8)
+        lut = lut.astype(np.uint32)
+        q.setColorTable([int(v) for v in (0xFF000000 | lut[:, 0] << 16 | lut[:, 1] << 8 | lut[:, 2])])
+    else:
+        rgb = np.ascontiguousarray(image[1])
+        h, w = rgb.shape[:2]
+        q = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888)
+    return q.copy()  # detach from the numpy buffer
+
+
+class ImageCanvas(QWidget):
+    """cursor_pixel is sent whenever the pixel under the mouse may have changed: on mouse
+    moves, and when the view or image changes under a still mouse (fit, zoom, new file)."""
+    cursor_pixel = Signal(object)   # (x, y) in image pixels, or None when off the image
+    activated = Signal()            # the user worked in the image: click, pan, wheel zoom, fit
+    redraw = Signal()               # the view wants another step or more of the image drawn
+    MARGIN = 0.125                  # drawn beyond each edge of the view: this share of its size
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setMinimumSize(200, 150)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.image = None
+        self.size_px = QSize()       # the image's full size; self.image may hold every step-th pixel
+        self.area = (0, 0, 0, 0)     # (x0, y0, x1, y1): the part of the full image self.image shows
+        self.step = 1
+        self.zoom = 1.0
+        self.offset = QPointF(0, 0)
+        self.fitting = True
+        self.message = None          # drawn over the image, e.g. "Frame 6 could not be read"
+        self._drag_from = None
+        self._mouse = None           # last mouse position in the widget, None when outside
+        self._redraw_timer = QTimer(self)    # coalesces the view changes of one event burst
+        self._redraw_timer.setSingleShot(True)
+        self._redraw_timer.setInterval(0)
+        self._redraw_timer.timeout.connect(self._check_view)
+
+    def set_image(self, qimage, message=None, step=1, size=None, area=None):
+        """size: the full image size; area: the part (x0, y0, x1, y1) of it that qimage
+        shows, every step-th pixel (default: all of it)."""
+        size = QSize(size[0], size[1]) if size is not None else qimage.size()
+        size_changed = self.image is None or size != self.size_px
+        self.image = qimage
+        self.size_px = size
+        self.area = tuple(area) if area is not None else (0, 0, size.width(), size.height())
+        self.step = step
+        self.message = message
+        if size_changed:
+            self.fit()
+        self.update()
+
+    @staticmethod
+    def step_for_zoom(zoom):
+        """Draw every step-th pixel when zoomed out by at least that much: nearest-neighbour
+        drawing shows no more of the image than that."""
+        return max(1, int(math.floor(1.0 / zoom + 1e-9))) if zoom > 0 else 1
+
+    def step_for(self, width, height):
+        """The step an image of this size will be drawn with (fitted if it is new)."""
+        if self.image is None or QSize(width, height) != self.size_px:
+            if width == 0 or height == 0:
+                return 1
+            return self.step_for_zoom(min(self.width() / width, self.height() / height))
+        return self.step_for_zoom(self.zoom)
+
+    def _visible(self):
+        """The image pixels (x0, y0, x1, y1) inside the widget (empty when panned away)."""
+        w, h = self.size_px.width(), self.size_px.height()
+        x0 = max(0, math.floor(-self.offset.x() / self.zoom))
+        y0 = max(0, math.floor(-self.offset.y() / self.zoom))
+        x1 = min(w, math.ceil((self.width() - self.offset.x()) / self.zoom))
+        y1 = min(h, math.ceil((self.height() - self.offset.y()) / self.zoom))
+        return x0, y0, x1, y1
+
+    def _margin(self):
+        return (math.ceil(self.MARGIN * self.width() / self.zoom),
+                math.ceil(self.MARGIN * self.height() / self.zoom))
+
+    def render_area(self, width, height, step=1):
+        """The part (x0, y0, x1, y1) of a width x height image to draw at `step`: what the
+        widget shows plus a margin, x0 and y0 on the step grid (so every step-th pixel is
+        the same pixel wherever the part starts); all of it for a new image (fitted)."""
+        if self.image is None or QSize(width, height) != self.size_px:
+            return 0, 0, width, height
+        x0, y0, x1, y1 = self._visible()
+        if x1 <= x0 or y1 <= y0:     # panned away: a token part
+            x0, y0 = min(max(x0, 0), width - 1), min(max(y0, 0), height - 1)
+            x1, y1 = x0 + 1, y0 + 1
+        mx, my = self._margin()
+        x0, y0 = max(0, x0 - mx) // step * step, max(0, y0 - my) // step * step
+        return x0, y0, min(width, x1 + mx), min(height, y1 + my)
+
+    def _check_view(self):
+        """Ask for a redraw when the zoom wants another step, or when the view comes within
+        half a margin of an edge of the part drawn (before it shows what is not drawn)."""
+        if self.image is None:
+            return
+        if self.step_for_zoom(self.zoom) != self.step:
+            self.redraw.emit()
+            return
+        vx0, vy0, vx1, vy1 = self._visible()
+        if vx1 <= vx0 or vy1 <= vy0:
+            return
+        x0, y0, x1, y1 = self.area
+        w, h = self.size_px.width(), self.size_px.height()
+        sx, sy = (m // 2 for m in self._margin())
+        if (vx0 < (x0 + sx if x0 > 0 else 0) or vy0 < (y0 + sy if y0 > 0 else 0)
+                or vx1 > (x1 - sx if x1 < w else w) or vy1 > (y1 - sy if y1 < h else h)):
+            self.redraw.emit()
+
+    def _view_moved(self):
+        if self.image is not None:
+            self._redraw_timer.start()
+
+    def clear(self, message=None):
+        """No image (the next one is fitted to the window); message, e.g. 'Loading X...'."""
+        self.image = None
+        self.size_px = QSize()
+        self.message = message
+        self.update()
+        self.report_cursor()
+
+    def set_mouse(self, p):
+        """Where the mouse is (widget coordinates), when it is known without a mouse move
+        (e.g. at a drop); None if unknown or outside."""
+        self._mouse = QPointF(p) if p is not None and self.rect().contains(p.toPoint()) else None
+        self.report_cursor()
+
+    def report_cursor(self):
+        self.cursor_pixel.emit(None if self._mouse is None else self.image_pos(self._mouse))
+
+    def fit(self):
+        self.fitting = True
+        w, h = self.size_px.width(), self.size_px.height()
+        if self.image is None or w == 0 or h == 0:
+            return
+        self.zoom = min(self.width() / w, self.height() / h)
+        self.offset = QPointF((self.width() - w * self.zoom) / 2, (self.height() - h * self.zoom) / 2)
+        self.update()
+        self.report_cursor()
+        self._view_moved()
+
+    def _zoom_about(self, p, factor):
+        new = min(max(self.zoom * factor, 1 / 64), 64.0)
+        factor = new / self.zoom
+        self.offset = p - (p - self.offset) * factor
+        self.zoom = new
+        self.fitting = False
+        self.update()
+        self.report_cursor()
+        self._view_moved()
+
+    def image_pos(self, p):
+        """Widget point -> integer image pixel (x, y), or None outside the image."""
+        if self.image is None:
+            return None
+        x = math.floor((p.x() - self.offset.x()) / self.zoom)
+        y = math.floor((p.y() - self.offset.y()) / self.zoom)
+        if 0 <= x < self.size_px.width() and 0 <= y < self.size_px.height():
+            return x, y
+        return None
+
+    # ---- Qt events ----------------------------------------------------------------------
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(48, 48, 48))
+        if self.image is not None:
+            p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+            p.translate(self.offset)
+            p.scale(self.zoom, self.zoom)
+            p.setClipRect(QRectF(0, 0, self.size_px.width(), self.size_px.height()))
+            p.translate(self.area[0], self.area[1])
+            p.scale(self.step, self.step)
+            p.drawImage(0, 0, self.image)
+            p.resetTransform()
+        if self.message:
+            p.setPen(QColor(255, 120, 120))
+            p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self.message)
+        p.end()
+
+    def resizeEvent(self, event):
+        if self.fitting:
+            self.fit()
+        else:
+            self._view_moved()
+        super().resizeEvent(event)
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120.0
+        if steps:
+            self._zoom_about(event.position(), 1.25 ** steps)
+            self.activated.emit()
+        event.accept()
+
+    def mousePressEvent(self, event):
+        self.activated.emit()
+        if event.button() == Qt.LeftButton:
+            self._drag_from = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_from is not None:
+            self.offset += event.position() - self._drag_from
+            self._drag_from = event.position()
+            self.fitting = False
+            self.update()
+            self._view_moved()
+        self._mouse = QPointF(event.position())
+        self.report_cursor()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_from = None
+            self.unsetCursor()
+
+    def mouseDoubleClickEvent(self, event):
+        self.fit()
+        self.activated.emit()
+
+    def leaveEvent(self, event):
+        self._mouse = None
+        self.report_cursor()

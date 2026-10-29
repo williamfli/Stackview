@@ -1,0 +1,8 @@
+binning = 1 x 1
+data type = 16 bit integers (binary, little endian)
+frame dimensions = 128 x 128
+number of frames = 6
+x_start = 897
+x_end = 1024
+y_start = 1921
+y_end = 2048
