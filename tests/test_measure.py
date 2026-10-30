@@ -1,0 +1,122 @@
+"""The measuring line: start and end pixel, and the length between them."""
+import math
+import os
+
+import pytest
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+
+from helpers import data, settle, wait_until
+from stackview.presets import Settings
+from stackview.ui_main import MainWindow
+from stackview.ui_remote import RemoteServer
+
+EXP = os.path.join(data("zscan"), "zarr_set", "Experiments")
+ZARR1 = os.path.join(EXP, "H11C12", "Conv_zscan_000.zarr")
+ZARR2 = os.path.join(EXP, "H12C13", "Conv_zscan_000.zarr")
+DAX = os.path.join(data("zscan"), "dax_set", "Experiments", "H1U2", "Conv_zscan_007.dax")
+OTHER_SIZE = data("sa_test_300x200.dax")
+
+
+@pytest.fixture
+def win(qapp):
+    w = MainWindow(Settings())
+    w.errors = []
+    w.show_error = lambda title, msg: w.errors.append((title, msg))
+    w.resize(1000, 700)
+    w.show()
+    yield w
+    w.close()
+
+
+def drag(canvas, a, b, mods=Qt.ShiftModifier):
+    QTest.mousePress(canvas, Qt.LeftButton, mods, a)
+    QTest.mouseMove(canvas, b)
+    QTest.mouseRelease(canvas, Qt.LeftButton, mods, b)
+
+
+def pixel(canvas, p):
+    return canvas.image_pos(p.toPointF())
+
+
+def test_shift_drag_measures_without_panning(win):
+    assert win.open_path(ZARR1)
+    c = win.canvas
+    a, b = c.rect().center() - QPoint(60, 40), c.rect().center() + QPoint(90, 30)
+    offset = QPointF(c.offset)
+    seen = []
+    c.measured.connect(seen.append)
+    drag(c, a, b)
+    (x0, y0), (x1, y1) = c.measure
+    assert (x0, y0) == pixel(c, a) and (x1, y1) == pixel(c, b) and c.offset == offset
+    length = math.hypot(x1 - x0, y1 - y0)
+    assert c.measure_text() == f"start ({x0}, {y0})  end ({x1}, {y1})  length {length:.2f} px"
+    assert seen[0] == ((x0, y0), (x0, y0)) and seen[-1] == c.measure
+    drag(c, a + QPoint(5, 5), b - QPoint(5, 5), Qt.NoModifier)     # a plain drag pans, the line stays
+    assert c.offset != offset and c.measure == ((x0, y0), (x1, y1))
+    c.setFocus()
+    QTest.keyClick(c, Qt.Key_Escape)
+    assert c.measure is None and c.measure_text() == "" and seen[-1] is None
+
+
+def test_the_measure_tool_measures_with_a_plain_drag_and_the_end_stays_on_the_image(win):
+    assert win.open_path(ZARR1)
+    c = win.canvas
+    win.set_measure_mode(True)
+    assert win.measure_action.isChecked() and c.measure_mode and win.canvas2.measure_mode
+    a = c.rect().center()
+    offset = QPointF(c.offset)
+    drag(c, a, QPoint(c.width() + 50, -50), Qt.NoModifier)     # dragged off the image: its corner
+    assert c.offset == offset
+    assert c.measure[0] == pixel(c, a) and c.measure[1] == (c.size_px.width() - 1, 0)
+    QTest.mousePress(c, Qt.LeftButton, Qt.NoModifier, QPoint(1, 1))   # off the image (fitted: grey bars)
+    if c.image_pos(QPoint(1, 1).toPointF()) is None:
+        assert c.measure[1] == (c.size_px.width() - 1, 0)    # nothing new measured there
+    QTest.mouseRelease(c, Qt.LeftButton, Qt.NoModifier, QPoint(1, 1))
+    win.set_measure_mode(False)
+    assert not c.measure_mode and not win.measure_action.isChecked()
+    win.clear_measure()
+    assert c.measure is None
+
+
+def test_the_line_stays_for_the_same_frame_size_and_goes_for_another(win):
+    assert win.open_path(ZARR1)
+    c = win.canvas
+    drag(c, c.rect().center(), c.rect().center() + QPoint(40, 0))
+    m = c.measure
+    win.set_position(z=3)
+    settle(win)
+    assert c.measure == m
+    assert win.open_path(ZARR2)               # the same frame size: kept
+    assert c.measure == m
+    assert win.open_path(DAX)                 # another layout, the same frame size: kept
+    assert c.measure == m
+    assert win.open_path(OTHER_SIZE)          # 300 x 200: dropped
+    assert c.measure is None
+
+
+def test_one_measurement_on_both_images(win):
+    assert win.open_path(ZARR1)
+    results = []
+    win.open_beside(ZARR2, results.append)
+    assert wait_until(lambda: results and not win.beside.loading())
+    settle(win)
+    c, c2 = win.canvas, win.canvas2
+    drag(c, c.rect().center(), c.rect().center() + QPoint(30, 50))
+    assert c2.measure == c.measure is not None
+    drag(c2, c2.rect().center(), c2.rect().center() - QPoint(20, 10))   # measured on the right too
+    assert c.measure == c2.measure and c.measure[0] == pixel(c2, c2.rect().center())
+    win.clear_measure()
+    assert c.measure is None and c2.measure is None
+
+
+def test_remote_status_gives_the_measurement(win):
+    from test_remote import cli
+    win.server = RemoteServer(win)
+    assert cli("open", ZARR1, "--no-raise")["ok"]
+    assert cli("status")["measure"] is None
+    c = win.canvas
+    drag(c, c.rect().center(), c.rect().center() + QPoint(30, 40))
+    st = cli("status")["measure"]
+    (x0, y0), (x1, y1) = c.measure
+    assert st == {"start": [x0, y0], "end": [x1, y1], "length": round(math.hypot(x1 - x0, y1 - y0), 3)}

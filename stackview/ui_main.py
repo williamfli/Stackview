@@ -42,8 +42,8 @@ from collections import OrderedDict
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFontMetrics, QKeyEvent, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QLabel,
-                               QMainWindow, QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QGridLayout, QInputDialog,
+                               QLabel, QMainWindow, QMessageBox, QVBoxLayout, QWidget)
 
 from . import browse, io_zarr, jobs, layout
 from . import hyperstack as hs
@@ -57,6 +57,7 @@ from .listing_cache import ListingCache
 from .loader import AHEAD, OPEN, FrameLoader
 from .metadata import MetaReader, NeedsChoice
 from .render import GRAY_LUT
+from .ui_beside import Beside
 from .ui_browser import FileBrowser
 from .ui_canvas import ImageCanvas, to_qimage
 from .ui_channels import MAX_BOXES, ChannelsPanel
@@ -292,13 +293,35 @@ class MainWindow(QMainWindow):
         self.dims.focus_fallback = self.canvas
         self.dims.position_changed.connect(self._position_changed)
         self.dims.released.connect(self._slider_released)
+        self.canvas2 = ImageCanvas()  # a movie beside the one shown (Open Beside), hidden without one
+        self.canvas2.cursor_pixel.connect(self._cursor_moved)
+        self.canvas2.activated.connect(self._image_activated)
+        self.canvas2.hide()
+        self.canvas.measured.connect(self.canvas2.set_measure)    # one measurement on both images
+        self.canvas2.measured.connect(self.canvas.set_measure)
+        main_label, beside_label = QLabel(), QLabel()
+        for label in (main_label, beside_label):
+            label.setAlignment(Qt.AlignCenter)
+            label.setContentsMargins(0, 2, 0, 2)
+            label.hide()
+        self.images = QWidget()       # the image(s): what a snapshot shows
+        grid = QGridLayout(self.images)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(2)
+        grid.addWidget(main_label, 0, 0)
+        grid.addWidget(beside_label, 0, 1)
+        grid.addWidget(self.canvas, 1, 0)
+        grid.addWidget(self.canvas2, 1, 1)
+        grid.setColumnStretch(0, 1)       # (column 1: stretch 1 while a movie is beside, see ui_beside)
+        grid.setRowStretch(1, 1)
         central = QWidget()
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self.canvas, 1)
+        lay.addWidget(self.images, 1)
         lay.addWidget(self.dims)
         self.setCentralWidget(central)
+        self.beside = Beside(self, self.canvas2, beside_label, main_label)
 
         self.channels = ChannelsPanel()
         self.channels.changed.connect(self._display_changed)
@@ -322,6 +345,7 @@ class MainWindow(QMainWindow):
 
         self.browser = FileBrowser(cache=ListingCache(load=False))     # (read once the window is drawn)
         self.browser.open_requested.connect(self._open_from_browser)
+        self.browser.beside_requested.connect(self.open_beside)
         self.browser.round_open_requested.connect(self._open_round)
         self.browser.note_requested.connect(lambda text: text in self._notes or self.add_note([text]))   # (once)
         self.browser.movie_known = self.meta.known     # (a round step to a movie read ahead: no request)
@@ -486,6 +510,11 @@ class MainWindow(QMainWindow):
         self._action(m, "Next Roun&d", lambda: self._step_round(+1, ROUND_KEYS[+1]), "Ctrl+Shift+.")
         self._action(m, "Previous Ro&und", lambda: self._step_round(-1, ROUND_KEYS[-1]), "Ctrl+Shift+,")
         self._action(m, "&Refresh Files", self.browser.refresh, "F5")
+        m.addSeparator()
+        self._action(m, "Open &Beside...", self.open_beside_dialog)
+        self._action(m, "Open Zarr Folder Be&side...", self.open_beside_folder_dialog)
+        self.close_beside_action = self._action(m, "Close B&eside", self.beside.close)
+        m.addSeparator()
         self.close_action = self._action(m, "&Close", self.close_document, "Ctrl+W")
         m.addSeparator()
         self._action(m, "E&xit", self.close, "Ctrl+Q")
@@ -504,6 +533,11 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("&View")
         self._action(m, "&Fit to Window", self.fit_to_window, "Ctrl+0")
+        m.addSeparator()
+        self.measure_action = self._action(m, "&Measure Tool (or Shift+Drag)", self.set_measure_mode, "Ctrl+M")
+        self.measure_action.setCheckable(True)
+        self._action(m, "C&lear Measurement (Esc)", self.clear_measure)
+        m.addSeparator()
         m.addAction(self.files_dock.toggleViewAction())
         m.addAction(self.channels_dock.toggleViewAction())
         self._update_actions()
@@ -556,6 +590,17 @@ class MainWindow(QMainWindow):
         for a in (self.close_action, self.to_hs_action):
             a.setEnabled(have)
         self.to_stack_action.setEnabled(have and (self.doc.hyperstack or self.doc.composite))
+        self.close_beside_action.setEnabled(self.beside.shown)
+
+    def set_measure_mode(self, on):
+        """View > Measure Tool: a plain drag in the image measures instead of panning
+        (Shift+drag always measures)."""
+        self.measure_action.setChecked(bool(on))
+        for c in (self.canvas, self.canvas2):
+            c.set_measure_mode(on)
+
+    def clear_measure(self):
+        self.canvas.clear_measure()
 
     def fit_to_window(self):
         self.canvas.fit()
@@ -598,6 +643,38 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "Open .zarr folder", self._start_dir())
         if path:
             self.open_path(path)
+
+    def open_beside_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open movie beside", self._start_dir(), OPEN_FILTER)
+        if path:
+            self.open_beside(path)
+
+    def open_beside_folder_dialog(self):
+        path = QFileDialog.getExistingDirectory(self, "Open .zarr folder beside", self._start_dir())
+        if path:
+            self.open_beside(path)
+
+    def open_beside(self, path, done=None, ask_array=True):
+        """Show the movie at `path` beside the movie shown, at its position and with its
+        display (ui_beside); done(result) as for Beside.open."""
+        self.beside.open(path, done, ask_array)
+        self._update_actions()
+
+    def beside_changed(self):
+        """A movie beside was opened or closed: the prefetch of the movie shown gets half the
+        frame cache's share while one is (prefetch_share); the actions and status follow."""
+        self._prefetch_centre = None
+        if self.doc is not None:
+            self._plan_prefetch()
+        self._update_actions()
+        self._update_status()
+
+    def beside_drawn(self):
+        self._update_status()
+
+    def prefetch_share(self):
+        """The share of the frame cache each movie on screen prefetches at most."""
+        return PREFETCH_SHARE / (2 if self.beside.doc is not None else 1)
 
     def _start_dir(self):
         """The open movie's folder, else the last folder used (also from earlier sessions)."""
@@ -1172,6 +1249,7 @@ class MainWindow(QMainWindow):
         self._open_failure = ""
         self._guess_keep = self._display_keep = None
         self.canvas.clear()
+        self.beside.refresh()
         self.dims.set_document(None)
         self.contrast.set_document(None)
         self.channels.set_document(None)
@@ -1415,7 +1493,8 @@ class MainWindow(QMainWindow):
     def loading(self):
         """The image does not show the current position yet: an open waits for its metadata,
         a pixel guess for its frames, or the position for its planes."""
-        return self._opening is not None or self._guess is not None or self._pending or self._view_req is not None
+        return (self._opening is not None or self._guess is not None or self._pending or self._view_req is not None
+                or self.beside.loading())
 
     def _display_changed(self, channel_changed):
         """The display mode or the channels drawn changed: draw them (only the planes not
@@ -1554,7 +1633,7 @@ class MainWindow(QMainWindow):
         if centre != self._prefetch_centre:
             self._prefetch_centre = centre
             frame_bytes = max(1, m.width * m.height * m.dtype.itemsize)   # prefetched frames have no statistics
-            limit = max(1, int(PREFETCH_SHARE * self.cache.budget // frame_bytes))
+            limit = max(1, int(self.prefetch_share() * self.cache.budget // frame_bytes))
             self.loader.prefetch(m, doc.prefetch_plan(limit))    # made on a loader thread
             if self._ahead:           # a movie read ahead with this layout would open here: once the
                 self._ahead_timer.start(AHEAD_AFTER_MS)     # user stays (not at every step through z)
@@ -1629,6 +1708,7 @@ class MainWindow(QMainWindow):
         position's planes are loading, the image on screen stays."""
         if self.doc is None:
             self.canvas.clear()
+            self.beside.refresh()
             return
         if self._view_req is not None and self.doc.drawn_pending():
             return                    # its ranges wait for planes still loading
@@ -1653,6 +1733,7 @@ class MainWindow(QMainWindow):
         d = self.doc
         self.shown = (movie_key(m), d.c, d.z, d.t, tuple(sorted(d.needed_frames())))
         self.canvas.set_image(to_qimage(image), self.frame_error, step, (m.width, m.height), area)
+        self.beside.refresh()         # the movie beside: the same position, display and view
         self._update_status()
         self._show_notes()
 
@@ -1704,6 +1785,9 @@ class MainWindow(QMainWindow):
         else:
             (v,) = vals.values()
             text = f"value={v}"
+        beside = self.beside.values(x, y)
+        if beside:
+            text += f" | beside: {beside}"
         self.pixel_label.setText(f"x={x}, y={y}, {text}")
 
     def add_note(self, messages):
@@ -1780,7 +1864,11 @@ class MainWindow(QMainWindow):
         paths = self._local_paths(event)
         if paths:
             event.acceptProposedAction()
-            mouse = QPointF(self.canvas.mapFrom(self, event.position().toPoint()))
+            at = event.position().toPoint()
+            if self.canvas2.isVisible() and self.canvas2.rect().contains(self.canvas2.mapFrom(self, at)):
+                QTimer.singleShot(0, self, lambda: self.open_beside(paths[0]))   # dropped on the image beside
+                return
+            mouse = QPointF(self.canvas.mapFrom(self, at))
             QTimer.singleShot(0, self, lambda: self._open_dropped(paths[0], mouse))
 
     def _open_dropped(self, path, mouse):
@@ -1790,6 +1878,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._closed = True           # (nothing put off until after the first paint starts now)
         self._supersede()
+        self.beside.close()
         self._close_movie()
         self._ahead_hold = True       # for good: nothing is read ahead any more
         self._cancel_ahead()

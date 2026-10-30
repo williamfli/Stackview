@@ -36,9 +36,9 @@ LAUNCH_LOCK = "launch.lock"             # ... and the lock of a stackctl startin
 LAUNCH_ENV = "STACKVIEW_LAUNCH_TOKEN"   # set for a StackView started by stackctl: in its entry
 LAUNCH_TIMEOUT_S = 30.0                 # a StackView started by `open` must take commands by then
 EXTRA_WAIT_S = 5.0                      # the CLI waits this much longer than the command's timeout
-TIMEOUTS = {"open": 60.0, "next": 60.0, "prev": 60.0, "snapshot": 60.0, "goto": 30.0, "contrast": 30.0,
+TIMEOUTS = {"open": 60.0, "beside": 60.0, "next": 60.0, "prev": 60.0, "snapshot": 60.0, "goto": 30.0, "contrast": 30.0,
             "status": 10.0}
-CHANGES = ("open", "goto", "next", "prev", "contrast")     # change the image: refused while a dialog is open
+CHANGES = ("open", "goto", "next", "prev", "contrast", "beside")     # change the image: refused while a dialog is open
 MODES = ("composite", "color", "grayscale")
 _ERROR_FILE_NOT_FOUND, _ERROR_PIPE_BUSY = 2, 231
 
@@ -403,6 +403,11 @@ def parser():
     s.add_argument("--min", type=_number, help="Set: minimum displayed value")
     s.add_argument("--max", type=_number, help="Set: maximum displayed value")
     s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
+    s = sub.add_parser("beside", parents=[common], help="show a movie beside the movie shown, at its position and "
+                                                         "with its display (--close: no movie beside)")
+    s.add_argument("path", nargs="?", help=".dax, .zarr, .inf, or a file inside a store")
+    s.add_argument("--close", action="store_true", help="close the movie beside")
+    s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
     sub.add_parser("status", parents=[common], help="the window, its movie, layout, position, contrast")
     s = sub.add_parser("snapshot", parents=[common], help="PNG of what the image area shows")
     s.add_argument("out", help="the .png file to write")
@@ -499,6 +504,16 @@ def run(argv, directory=None):
         if not os.path.exists(path):
             return _not_found(path, a.path)
         args = {"path": path, **_view_args(a)}
+    elif a.cmd == "beside":
+        if a.close == bool(a.path):
+            raise UsageError("give the path of a movie, or --close")
+        if a.close:
+            args = {"close": True}
+        else:
+            path = _abs(a.path, _share_hosts(directory))
+            if not os.path.exists(path):
+                return _not_found(path, a.path)
+            args = {"path": path}
     elif a.cmd == "goto":
         args = _view_args(a)
         if not args:

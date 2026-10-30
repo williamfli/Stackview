@@ -287,7 +287,7 @@ class RemoteServer(QObject):
                "window": {"pid": os.getpid(), "id": self.id, "title": w.windowTitle(), "active": w.isActiveWindow(),
                           "minimized": w.isMinimized(), "platform": QGuiApplication.platformName()},
                "files_root": w.browser.root, "opening": w.opening_name, "dialog": modal_dialog(),
-               "loading": w.loading(), "notes": w.notes(), "movie": None}
+               "loading": w.loading(), "notes": w.notes(), "movie": None, "beside": w.beside.status()}
         if d is None:
             return out
         m = d.movie
@@ -311,6 +311,9 @@ class RemoteServer(QObject):
         out["active_channels"] = [i + 1 for i in shown]
         out["zoom"] = round(w.canvas.zoom, 4)
         out["fit"] = w.canvas.fitting
+        line = w.canvas.measure
+        out["measure"] = None if line is None else {"start": list(line[0]), "end": list(line[1]),
+                                                    "length": round(w.canvas.measure_length(line), 3)}
         out["frames_cached"] = int(w.cache.present(movie_key(m), m.n_frames).sum())
         out["frames_total"] = m.n_frames
         return out
@@ -494,6 +497,33 @@ class RemoteServer(QObject):
             return
         self._apply_view(changes)
         self._done(req, args)
+
+    def _cmd_beside(self, req, args):
+        """Show a movie beside the movie shown (at its position, with its display), or close it."""
+        w = self.win
+        if args.get("close"):
+            w.beside.close()
+            self._done(req, args)
+            return
+        path = args.get("path")
+        if not isinstance(path, str) or not path:
+            raise BadArgs("beside: give the path of a movie, or close")
+        if w.doc is None:
+            raise BadArgs("beside: open a movie first (the movie beside is shown at its position)")
+        name = os.path.basename(path.rstrip("\\/"))
+
+        def done(result):
+            if req.replied:
+                return
+            if result is None:
+                req.fail(f"{name} was not shown beside: another movie was opened beside (or it was closed) meanwhile")
+            elif result is False:
+                notes = [n for n in w.notes() if name in n]
+                req.fail(notes[-1] if notes else f"{name} could not be opened")
+            else:
+                req.wait(lambda: not w.beside.loading(), lambda: self._done(req, args), f"for {name} to be drawn")
+        req.what = f"for {name} to open"
+        w.open_beside(path, done, ask_array=False)
 
     def _cmd_next(self, req, args):
         (self._step_round if args.get("round") else self._step)(req, args, +1)
@@ -694,7 +724,7 @@ class RemoteServer(QObject):
                  limit=max(0.0, req.timeout - SNAPSHOT_MARGIN_S))
 
     def _grab(self, req, path):
-        img = self.win.canvas.grab().toImage()
+        img = self.win.images.grab().toImage()     # (the movie beside too, if any)
         info = {"ok": True, "path": path, "width": img.width(), "height": img.height(),
                 "complete": not self.win.loading()}
         if not info["complete"]:

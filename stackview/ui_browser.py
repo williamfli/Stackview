@@ -77,7 +77,7 @@ from collections import Counter
 from PySide6.QtCore import (QAbstractItemModel, QEvent, QItemSelectionModel, QModelIndex, QObject,
                             QPersistentModelIndex, QPoint, QRect, Qt, QTimer, Signal)
 from PySide6.QtGui import QPainter, QPalette, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QSizePolicy, QStyle, QToolButton, QTreeView, QVBoxLayout, QWidget)
 
 from . import browse, jobs
@@ -1769,6 +1769,9 @@ class _Tree(QTreeView):
     def mousePressEvent(self, event):
         jobs.gate.user_active()
         self.used()
+        if event.button() == Qt.RightButton:    # (its menu: the current row, and what it opens, stay)
+            event.accept()
+            return
         self._user(QTreeView.mousePressEvent, event)
 
     def wheelEvent(self, event):
@@ -1784,6 +1787,7 @@ class FileBrowser(QWidget):
     asks for it at once; a keyboard move asks after OPEN_DELAY_MS without further moves.
     Nothing else that changes the current item (a refresh, the focus, a reveal) opens one."""
     open_requested = Signal(str)         # a movie path
+    beside_requested = Signal(str)       # a movie path to show beside the movie shown (its row's menu)
     round_open_requested = Signal(str, str)     # Next/Previous Round: a movie path, and a note (rounds skipped) or ""
     note_requested = Signal(str)         # a note for the status bar (Next/Previous Round found no round)
     shown_requested = Signal()           # the user picked the movie shown: an open still to come is dropped
@@ -1890,6 +1894,8 @@ class FileBrowser(QWidget):
         self.tree.expanded.connect(self._expanded)
         self.tree.collapsed.connect(self._collapsed)
         self.tree.key_hook = self._tree_key
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._row_menu)
         self.tree.used = self._dock_used
         for bar in (self.tree.verticalScrollBar(), self.tree.horizontalScrollBar()):
             bar.actionTriggered.connect(self._dock_used)     # (dragged, or its arrows or page clicked)
@@ -2470,6 +2476,20 @@ class FileBrowser(QWidget):
         pending (it opens after the pause), else 0: the next press that way selects the movie
         beside it on that side, read ahead next."""
         return self._move_dir if self.pending_path is not None else 0
+
+    def _row_menu(self, pos):
+        """A movie's menu: Open Beside (the movie shown, its row and what opens next stay)."""
+        index = self.tree.indexAt(pos)
+        if not index.isValid() or index.data(KIND_ROLE) not in MOVIES:
+            return
+        path = index.data(PATH_ROLE)
+        menu = QMenu(self.tree)
+        menu.addAction("Open Beside", lambda: self.beside_requested.emit(path))
+        self.exec_menu(menu, self.tree.viewport().mapToGlobal(pos))
+
+    @staticmethod
+    def exec_menu(menu, at):
+        menu.exec(at)
 
     def _open_now(self, index, step=None):
         """Open the movie at `index` (a click, Enter; step: the movie selected by the keyboard

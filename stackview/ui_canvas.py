@@ -2,12 +2,17 @@
 
 The image is drawn only where the widget shows it (plus a margin for panning), and only
 every step-th pixel when zoomed out: render_area() says which part of a frame to draw, and
-redraw is sent when the zoom or pan wants another step or leaves the part drawn."""
+redraw is sent when the zoom or pan wants another step or leaves the part drawn.
+
+A line drawn with Shift+drag (or a plain drag while measure_mode is on) measures between two
+pixels: its start and end pixel and the length between them (in pixels, from pixel centre to
+pixel centre) are written over the image until the next measurement, Esc, or a new image of
+another size."""
 import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 
@@ -33,6 +38,8 @@ class ImageCanvas(QWidget):
     cursor_pixel = Signal(object)   # (x, y) in image pixels, or None when off the image
     activated = Signal()            # the user worked in the image: click, pan, wheel zoom, fit
     redraw = Signal()               # the view wants another step or more of the image drawn
+    view_changed = Signal()         # the user (or fit) zoomed or panned: a canvas beside follows (set_view)
+    measured = Signal(object)       # the user drew or cleared a measurement: ((x0, y0), (x1, y1)) or None
     MARGIN = 0.125                  # drawn beyond each edge of the view: this share of its size
 
     def __init__(self, parent=None):
@@ -42,6 +49,7 @@ class ImageCanvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.image = None
         self.size_px = QSize()       # the image's full size; self.image may hold every step-th pixel
+        self.size_before = QSize()   # ... of the last image set (clear() leaves it)
         self.area = (0, 0, 0, 0)     # (x0, y0, x1, y1): the part of the full image self.image shows
         self.step = 1
         self.zoom = 1.0
@@ -49,6 +57,9 @@ class ImageCanvas(QWidget):
         self.fitting = True
         self.message = None          # drawn over the image, e.g. "Frame 6 could not be read"
         self._drag_from = None
+        self.measure = None          # ((x0, y0), (x1, y1)): the line measured, in image pixels
+        self.measure_mode = False    # a plain left drag measures (else Shift+drag does; a drag pans)
+        self._measuring = False      # a measuring drag is under way
         self._mouse = None           # last mouse position in the widget, None when outside
         self._redraw_timer = QTimer(self)    # coalesces the view changes of one event burst
         self._redraw_timer.setSingleShot(True)
@@ -66,8 +77,62 @@ class ImageCanvas(QWidget):
         self.step = step
         self.message = message
         if size_changed:
+            if self.measure is not None and size != self.size_before:
+                self.measure = None  # (another frame size: the line means nothing there)
             self.fit()
+        self.size_before = size
         self.update()
+
+    # ---- measuring ---------------------------------------------------------------------------
+    @staticmethod
+    def measure_length(m):
+        (x0, y0), (x1, y1) = m
+        return math.hypot(x1 - x0, y1 - y0)
+
+    def measure_text(self):
+        """'start (x0, y0)  end (x1, y1)  length L px', or '' without a measurement."""
+        if self.measure is None:
+            return ""
+        (x0, y0), (x1, y1) = self.measure
+        return f"start ({x0}, {y0})  end ({x1}, {y1})  length {self.measure_length(self.measure):.2f} px"
+
+    def set_measure(self, m):
+        """Show this measurement (from the image beside), without measured."""
+        self.measure = None if m is None else (tuple(m[0]), tuple(m[1]))
+        self.update()
+
+    def _pixel_clamped(self, p):
+        """The image pixel nearest widget point p (on the image's edge when outside it)."""
+        x = math.floor((p.x() - self.offset.x()) / self.zoom)
+        y = math.floor((p.y() - self.offset.y()) / self.zoom)
+        return (min(max(x, 0), self.size_px.width() - 1), min(max(y, 0), self.size_px.height() - 1))
+
+    def _wants_measure(self, event):
+        return (event.button() == Qt.LeftButton and self.image is not None
+                and (self.measure_mode or event.modifiers() & Qt.ShiftModifier)
+                and self.image_pos(event.position()) is not None)
+
+    def _centre(self, px):
+        """Widget point of the centre of image pixel px."""
+        return QPointF(self.offset.x() + (px[0] + 0.5) * self.zoom, self.offset.y() + (px[1] + 0.5) * self.zoom)
+
+    def _paint_measure(self, p):
+        a, b = self._centre(self.measure[0]), self._centre(self.measure[1])
+        p.setClipping(False)         # (the image's clip: the text goes over the bars beside it too)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 4))
+        p.drawLine(a, b)
+        p.setPen(QPen(QColor(255, 230, 0), 2))
+        p.drawLine(a, b)
+        for c in (a, b):
+            p.drawEllipse(c, 3.5, 3.5)
+        text = self.measure_text()
+        fm = QFontMetrics(p.font())
+        box = fm.boundingRect(text).adjusted(-6, -3, 6, 3)
+        box.moveTopLeft(self.rect().topLeft() + QPointF(6, 6).toPoint())
+        p.fillRect(box, QColor(0, 0, 0, 170))
+        p.setPen(QColor(255, 230, 0))
+        p.drawText(box, Qt.AlignCenter, text)
 
     @staticmethod
     def step_for_zoom(zoom):
@@ -159,6 +224,15 @@ class ImageCanvas(QWidget):
         self.update()
         self.report_cursor()
         self._view_moved()
+        self.view_changed.emit()
+
+    def set_view(self, zoom, offset, fitting):
+        """Take another canvas's zoom and pan (the image beside, the same size), without
+        view_changed."""
+        self.zoom, self.offset, self.fitting = zoom, QPointF(offset), fitting
+        self.update()
+        self.report_cursor()
+        self._view_moved()
 
     def _zoom_about(self, p, factor):
         new = min(max(self.zoom * factor, 1 / 64), 64.0)
@@ -169,6 +243,7 @@ class ImageCanvas(QWidget):
         self.update()
         self.report_cursor()
         self._view_moved()
+        self.view_changed.emit()
 
     def image_pos(self, p):
         """Widget point -> integer image pixel (x, y), or None outside the image."""
@@ -193,6 +268,8 @@ class ImageCanvas(QWidget):
             p.scale(self.step, self.step)
             p.drawImage(0, 0, self.image)
             p.resetTransform()
+        if self.image is not None and self.measure is not None:
+            self._paint_measure(p)
         if self.message:
             p.setPen(QColor(255, 120, 120))
             p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self.message)
@@ -214,28 +291,69 @@ class ImageCanvas(QWidget):
 
     def mousePressEvent(self, event):
         self.activated.emit()
+        if self._wants_measure(event):
+            px = self.image_pos(event.position())
+            self._measuring = True
+            self.measure = (px, px)
+            self.update()
+            self.measured.emit(self.measure)
+            return
         if event.button() == Qt.LeftButton:
             self._drag_from = event.position()
             self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
-        if self._drag_from is not None:
+        if self._measuring and self.image is not None:
+            m = (self.measure[0], self._pixel_clamped(event.position()))
+            if m != self.measure:
+                self.measure = m
+                self.update()
+                self.measured.emit(m)
+        elif self._drag_from is not None:
             self.offset += event.position() - self._drag_from
             self._drag_from = event.position()
             self.fitting = False
             self.update()
             self._view_moved()
+            self.view_changed.emit()
         self._mouse = QPointF(event.position())
         self.report_cursor()
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._measuring:
+            self._measuring = False
+            return
         if event.button() == Qt.LeftButton:
             self._drag_from = None
             self.unsetCursor()
 
     def mouseDoubleClickEvent(self, event):
+        if self._wants_measure(event):    # (the second press of a double click measures again)
+            self.mousePressEvent(event)
+            return
         self.fit()
         self.activated.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.measure is not None:
+            self.clear_measure()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def clear_measure(self):
+        if self.measure is not None:
+            self.measure = None
+            self._measuring = False
+            self.update()
+            self.measured.emit(None)
+
+    def set_measure_mode(self, on):
+        self.measure_mode = bool(on)
+        if on:
+            self.setCursor(Qt.CrossCursor)
+        else:
+            self.unsetCursor()
 
     def leaveEvent(self, event):
         self._mouse = None
