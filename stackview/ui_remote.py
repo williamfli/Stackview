@@ -585,7 +585,8 @@ class RemoteServer(QObject):
         def show(x, y, zoom):
             zoom = min(max(float(zoom), 1 / 64), 64.0)
             c.zoom, c.fitting = zoom, False
-            c.offset = QPointF(c.width() / 2 - (x + 0.5) * zoom, c.height() / 2 - (y + 0.5) * zoom)
+            u, v = c.view_xy(x + 0.5, y + 0.5)        # (the view may be turned)
+            c.offset = QPointF(c.width() / 2 - u * zoom, c.height() / 2 - v * zoom)
             c.update()
             c.report_cursor()
             c._view_moved()

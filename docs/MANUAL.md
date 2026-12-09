@@ -78,7 +78,7 @@ To drive StackView from a shell (e.g. Claude Code in the Claude app), use `stack
 - Display changes never modify the data, and there is no Apply.
 
 **Image > Transform > Rotate 90 Degrees Right / Left** (Ctrl+R / Ctrl+L)
-- Turns the display a quarter turn (the image beside too), until StackView is closed. Only the display turns: the data, the pixel coordinates in the status bar and measurements stay the image's own. Not available while MERFISH genes are shown (turning them on sets the view upright).
+- Turns the display a quarter turn (the image beside too), until StackView is closed. Only the display turns: the data, the pixel coordinates in the status bar and measurements stay the image's own. MERFISH transcripts, FOV outlines and cell boundaries turn with the image.
 
 **Image > Color > Channels Tool...** (Ctrl+Shift+Z; the Channels dock on the right, above B&C; View > Channels shows it again)
 - An image stack of several channels opens as a Composite of all of them. The tool has a row per channel: a box, the channel's colour and its name (750, 647, 488; C1, C2, ... without names). What is ticked is drawn, each channel in its colour, added; one channel ticked is that channel alone in its colour.

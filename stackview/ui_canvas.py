@@ -157,6 +157,16 @@ class ImageCanvas(QWidget):
         w, h = self.size_px.width(), self.size_px.height()
         return [(u, v), (v, h - 1 - u), (w - 1 - u, h - 1 - v), (w - 1 - v, u)][self.rotation]
 
+    def view_xy(self, x, y):
+        """A point of the image (fractional pixels; numbers or arrays) -> the turned view."""
+        w, h = self.size_px.width(), self.size_px.height()
+        return [(x, y), (h - y, x), (w - x, h - y), (y, w - x)][self.rotation]
+
+    def image_xy(self, u, v):
+        """A point of the turned view -> the image (fractional pixels)."""
+        w, h = self.size_px.width(), self.size_px.height()
+        return [(u, v), (v, h - u), (w - u, h - v), (w - v, u)][self.rotation]
+
     def _rect_to_image(self, r):
         """A part (u0, v0, u1, v1) of the turned view -> the part (x0, y0, x1, y1) of the image."""
         u0, v0, u1, v1 = r
@@ -399,7 +409,8 @@ class ImageCanvas(QWidget):
             at, self._press_at = self._press_at, None
             if (at is not None and self.image is not None
                     and (event.position() - at).manhattanLength() <= 3 and self.image_pos(at) is not None):
-                self.clicked.emit(((at.x() - self.offset.x()) / self.zoom, (at.y() - self.offset.y()) / self.zoom))
+                self.clicked.emit(self.image_xy((at.x() - self.offset.x()) / self.zoom,
+                                                (at.y() - self.offset.y()) / self.zoom))
 
     def mouseDoubleClickEvent(self, event):
         if self._wants_measure(event):    # (the second press of a double click measures again)

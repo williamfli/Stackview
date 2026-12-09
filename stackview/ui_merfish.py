@@ -96,12 +96,16 @@ class SpotLayer:
     # ---- geometry ------------------------------------------------------------------------------
     @staticmethod
     def view_rect(canvas):
-        """(x0, y0, x1, y1) of the image (pixels, fractional) inside the widget."""
+        """(x0, y0, x1, y1) of the image (pixels, fractional) inside the widget; the image
+        may be shown turned (canvas.rotation)."""
         z, o = canvas.zoom, canvas.offset
-        x0, y0 = max(0.0, -o.x() / z), max(0.0, -o.y() / z)
-        x1 = min(float(canvas.size_px.width()), (canvas.width() - o.x()) / z)
-        y1 = min(float(canvas.size_px.height()), (canvas.height() - o.y()) / z)
-        return x0, y0, x1, y1
+        vw, vh = canvas._view_size()
+        u0, v0 = max(0.0, -o.x() / z), max(0.0, -o.y() / z)
+        u1 = min(float(vw), (canvas.width() - o.x()) / z)
+        v1 = min(float(vh), (canvas.height() - o.y()) / z)
+        if u1 <= u0 or v1 <= v0:
+            return 0.0, 0.0, 0.0, 0.0
+        return canvas._rect_to_image((u0, v0, u1, v1))
 
     def fov_polygons(self):
         if self._polys is None and self.spots is not None:
@@ -129,13 +133,15 @@ class SpotLayer:
                 if self.show_cells:
                     self.changed()         # (the masks of another z)
         w, h = canvas.width(), canvas.height()
-        key = (canvas.zoom, canvas.offset.x(), canvas.offset.y(), w, h, self.version, self.z_filter())
+        key = (canvas.zoom, canvas.offset.x(), canvas.offset.y(), w, h, self.version, self.z_filter(),
+               canvas.rotation)
         if key != self._key or self._image is None:
             self._image = self._render(canvas, w, h)
             self._key = key
         p.save()
         z, o = canvas.zoom, canvas.offset
-        p.setClipRect(QRectF(o.x(), o.y(), canvas.size_px.width() * z, canvas.size_px.height() * z)
+        vw, vh = canvas._view_size()
+        p.setClipRect(QRectF(o.x(), o.y(), vw * z, vh * z)
                       .intersected(QRectF(0, 0, w, h)))
         p.drawImage(0, 0, self._image)
         p.restore()
@@ -149,6 +155,11 @@ class SpotLayer:
             self.in_view = 0
             return img
         zoom, ox, oy = canvas.zoom, canvas.offset.x(), canvas.offset.y()
+
+        def to_widget(x, y):           # image points (numbers or arrays) -> widget points
+            u, v = canvas.view_xy(x, y)
+            return ox + u * zoom, oy + v * zoom
+        self._to_widget = to_widget
         qp = QPainter(img)
         try:
             if self.show_cells:
@@ -201,7 +212,7 @@ class SpotLayer:
         self.in_view = n if share >= 1.0 else int(round(expected))      # (a sample: counted by the grid's cells)
         if not n:
             return
-        sx, sy = ox + px * zoom, oy + py * zoom
+        sx, sy = self._to_widget(px, py)
         genes = sp.gene[idx]
         area = max(1.0, (x1 - x0) * zoom * (y1 - y0) * zoom)
         side = int(max(1, min(self.size, math.floor(math.sqrt(COVER * area / n)))))
@@ -247,7 +258,7 @@ class SpotLayer:
                 continue
             bx, by = b
             ok = (bx >= x0) & (bx <= x1) & (by >= y0) & (by <= y1)
-            self._stamp(img, ox + (bx[ok] + 0.5) * zoom, oy + (by[ok] + 0.5) * zoom, argb, side)
+            self._stamp(img, *self._to_widget(bx[ok] + 0.5, by[ok] + 0.5), argb, side)
         qp.begin(img)
 
     def _draw_fovs(self, qp, rect, zoom, ox, oy):
@@ -259,7 +270,7 @@ class SpotLayer:
         qp.setPen(pen)
         qp.setBrush(Qt.NoBrush)
         for f in self.fovs_in(rect):
-            pts = [QPointF(ox + (x + 0.5) * zoom, oy + (y + 0.5) * zoom) for x, y in polys[f]]
+            pts = [QPointF(*self._to_widget(float(x) + 0.5, float(y) + 0.5)) for x, y in polys[f]]
             qp.drawPolygon(QPolygonF(pts))
             box = QPolygonF(pts).boundingRect()
             if box.width() >= 34 and box.height() >= 16:
@@ -267,7 +278,7 @@ class SpotLayer:
 
     def _draw_picked(self, qp, zoom, ox, oy):
         sp, i = self.spots, self.picked
-        c = QPointF(ox + (float(sp.px[i]) + 0.5) * zoom, oy + (float(sp.py[i]) + 0.5) * zoom)
+        c = QPointF(*self._to_widget(float(sp.px[i]) + 0.5, float(sp.py[i]) + 0.5))
         qp.setRenderHint(QPainter.Antialiasing, True)
         qp.setBrush(Qt.NoBrush)
         r = max(6.0, self.size / 2 + 4)
@@ -574,8 +585,6 @@ class Merfish(QObject):
             self.canvas.update()
 
     def _start(self):
-        self.win.canvas2.set_rotation(0)      # (the transcripts are drawn unturned)
-        self.canvas.set_rotation(0)
         self.canvas.overlay = self.layer
         self.dock.show()
         if self.layer.spots is None and not self.loading and self.error is None:

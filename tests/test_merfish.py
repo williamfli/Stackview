@@ -320,6 +320,26 @@ def test_a_click_picks_the_transcript_under_it(win, exp):
     assert win.spot_layer.picked is None and win.genes.picked_label.text() == ""
 
 
+def test_the_transcripts_turn_with_a_rotated_view(win, exp):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor
+    from PySide6.QtTest import QTest
+    root, _ = exp
+    sp = opened(win, root)
+    c, layer = win.canvas, win.spot_layer
+    win.merfish.set_genes(everything=True, blanks=True)
+    win.rotate_view(+1)
+    settle(win)
+    i = 11
+    u, v = c.view_xy(float(sp.px[i]) + 0.5, float(sp.py[i]) + 0.5)
+    assert (u, v) == (c.size_px.height() - float(sp.py[i]) - 0.5, float(sp.px[i]) + 0.5)
+    at = QPoint(int(c.offset.x() + u * c.zoom), int(c.offset.y() + v * c.zoom))
+    assert QColor.fromRgba(layer._render(c, c.width(), c.height()).pixel(at)).alpha() > 0   # drawn where the pixel is shown
+    QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, at)
+    k = layer.picked
+    assert k is not None and abs(sp.px[k] - sp.px[i]) <= 2 / c.zoom + 1 and abs(sp.py[k] - sp.py[i]) <= 2 / c.zoom + 1
+
+
 def test_a_click_on_the_canvas_is_no_drag(win, exp):
     from PySide6.QtTest import QTest
     root, _ = exp

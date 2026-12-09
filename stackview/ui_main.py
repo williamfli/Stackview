@@ -657,9 +657,6 @@ class MainWindow(QMainWindow):
     def rotate_view(self, quarters):
         """Turn the images shown (and the image beside) clockwise by quarter turns, for the
         rest of the session; the cursor, measurements and status keep the image's pixels."""
-        if self.canvas.overlay is not None:       # (the transcripts are drawn unturned)
-            self.add_note(["The view cannot be rotated while MERFISH genes are shown."])
-            return
         turn = self.canvas.rotation + quarters
         self.canvas2.set_rotation(turn)
         self.canvas.set_rotation(turn)
