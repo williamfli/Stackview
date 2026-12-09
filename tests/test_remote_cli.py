@@ -97,7 +97,7 @@ def test_open_starts_stackview_when_none_is_running(apps, tmp_path):
     st, rc = apps.cli("goto", "--z", 3, "--mode", "composite")
     assert rc == 0 and st["position"]["z"] == 3 and st["active_channels"] == [1, 2, 3]
     st, rc = apps.cli("next")
-    assert rc == 1 and st["error"] == "Conv_zscan_007.dax is the last movie in its folder"
+    assert rc == 1 and st["error"] == "Conv_zscan_007.dax is the last image stack in its folder"
     st, rc = apps.cli("windows")
     assert rc == 0 and [(x["pid"], x["default"], x["responding"]) for x in st["windows"]] == [(w["pid"], True, True)]
     # stackctl.bat: a relative path from the caller's folder; the same window

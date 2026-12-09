@@ -1,4 +1,4 @@
-"""StackView: a minimal viewer for HAL-4000 .dax and .zarr microscope movies."""
+"""StackView: a minimal viewer for HAL-4000 .dax and .zarr microscope image stacks."""
 import os
 
 # numpy in the stackview env uses MKL with the INTEL threading layer, which kills the

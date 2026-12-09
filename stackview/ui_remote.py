@@ -341,7 +341,7 @@ class RemoteServer(QObject):
         channels, c, z, t), 0-based (None: unchanged). Raises BadArgs, changing nothing."""
         d = self.win.doc
         if d is None:
-            raise BadArgs("no movie is open")
+            raise BadArgs("no image stack is open")
         mode, chans, c, z, t = args.get("mode"), args.get("channels"), args.get("channel"), args.get("z"), args.get("t")
         if (mode is not None or chans is not None or c is not None) and not d.composite:
             raise BadArgs("this image has one channel (no channel, mode or channels to set)")
@@ -449,7 +449,7 @@ class RemoteServer(QObject):
     def _cmd_open(self, req, args):
         path = args.get("path")
         if not isinstance(path, str) or not path:
-            raise BadArgs("open: give the path of a movie")
+            raise BadArgs("open: give the path of an image stack")
         for k in ("z", "t"):                  # (the rest is checked against the movie once it is open)
             v = args.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
@@ -479,7 +479,7 @@ class RemoteServer(QObject):
             if req.replied:
                 return
             if result is None:
-                req.fail(f"{name} was not opened: another movie was opened (or the movie closed) meanwhile")
+                req.fail(f"{name} was not opened: another image stack was opened (or the image stack closed) meanwhile")
             elif result is False:
                 req.fail((w.open_failure or f"{name} could not be opened") + (failed() if failed else ""))
             else:
@@ -509,16 +509,16 @@ class RemoteServer(QObject):
             return
         path = args.get("path")
         if not isinstance(path, str) or not path:
-            raise BadArgs("beside: give the path of a movie, or close")
+            raise BadArgs("beside: give the path of an image stack, or close")
         if w.doc is None:
-            raise BadArgs("beside: open a movie first (the movie beside is shown at its position)")
+            raise BadArgs("beside: open an image stack first (the image stack beside is shown at its position)")
         name = os.path.basename(path.rstrip("\\/"))
 
         def done(result):
             if req.replied:
                 return
             if result is None:
-                req.fail(f"{name} was not shown beside: another movie was opened beside (or it was closed) meanwhile")
+                req.fail(f"{name} was not shown beside: another image stack was opened beside (or it was closed) meanwhile")
             elif result is False:
                 notes = [n for n in w.notes() if name in n]
                 req.fail(notes[-1] if notes else f"{name} could not be opened")
@@ -636,7 +636,7 @@ class RemoteServer(QObject):
         w = self.win
         shown = w.browser.shown_path if w.doc is not None else None
         if not shown:
-            raise BadArgs("no movie is open")
+            raise BadArgs("no image stack is open")
         failed, self._step_failed = self._step_failed, None
         mine = failed is not None and failed[0] == (id(w.doc), browse.path_key(shown), kind)
         return shown, failed[1] if mine else shown
@@ -660,7 +660,7 @@ class RemoteServer(QObject):
                 cmd = "next" if delta > 0 else "prev"
                 return f"; {os.path.basename(shown)} is still shown; " + (
                     f"`{cmd}` again goes on to {os.path.basename(beyond)}" if beyond else
-                    f"{os.path.basename(path)} is the {'last' if delta > 0 else 'first'} movie in its folder")
+                    f"{os.path.basename(path)} is the {'last' if delta > 0 else 'first'} image stack in its folder")
             return skipped
 
         def go(relisted=False):
@@ -677,7 +677,7 @@ class RemoteServer(QObject):
                          f"for the folder of {os.path.basename(origin)} to be listed again")
                 return
             if path is None:
-                req.fail(f"{os.path.basename(origin)} is the {'last' if delta > 0 else 'first'} movie in its folder")
+                req.fail(f"{os.path.basename(origin)} is the {'last' if delta > 0 else 'first'} image stack in its folder")
                 return
             b.movie_opened(path, delta)       # (the reads ahead go on that way first)
             self._open(req, path, args, failed=skipped_by(path))
@@ -697,7 +697,7 @@ class RemoteServer(QObject):
                 b.movie_opened(path, delta)
                 self._open(req, path, args, failed=skipped_by(path))
         if not b.model.find(start).isValid() and not b.model.find(shown).isValid():
-            req.what = f"for the movie {'after' if delta > 0 else 'before'} {os.path.basename(start)} to be looked up"
+            req.what = f"for the image stack {'after' if delta > 0 else 'before'} {os.path.basename(start)} to be looked up"
             b.look_beside(start, delta, looked)
         else:
             listed()
@@ -757,7 +757,7 @@ class RemoteServer(QObject):
         w = self.win
         d = w.doc
         if d is None:
-            raise BadArgs("no movie is open")
+            raise BadArgs("no image stack is open")
         action = args.get("action")
         if action not in ("auto", "reset", "set"):
             raise BadArgs("contrast: give auto, reset, or set with min and max")

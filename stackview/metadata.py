@@ -32,7 +32,7 @@ class NeedsChoice(Exception):
     """The store holds several movie arrays: the user chooses one (on the UI thread)."""
 
     def __init__(self, candidates, default):
-        super().__init__("the store holds several movie arrays")
+        super().__init__("the store holds several image arrays")
         self.candidates, self.default = candidates, default
 
 

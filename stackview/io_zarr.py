@@ -373,7 +373,7 @@ class ZarrMovie:
             problem = _metadata_problem(self.path)
             if problem:
                 raise ZarrError(f"No image data in {self.name}: {problem}")
-            raise ZarrError(f"No image data in {self.name}: the store holds no 3-D uint16 movie "
+            raise ZarrError(f"No image data in {self.name}: the store holds no 3-D uint16 image "
                             "array (a HAL recording that received no frames looks like this).")
         paths = [p for p, _ in candidates]
         if array_path is None and prefer in paths:
@@ -386,7 +386,7 @@ class ZarrMovie:
                 if array_path is None:
                     raise OpenCancelled()
         if array_path not in paths:
-            raise ZarrError(f"No movie array {array_path!r} in {self.name}; found {paths}")
+            raise ZarrError(f"No image array {array_path!r} in {self.name}; found {paths}")
         self.array_path = array_path
         self.array = dict(candidates)[array_path]
         meta = ".zarray" if self.zarr_format == 2 else "zarr.json"

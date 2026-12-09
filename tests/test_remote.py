@@ -298,7 +298,7 @@ def test_a_store_with_several_arrays_is_reported_not_asked_about(win, gen):
         t = time.perf_counter()
         st = cli("open", gen["candidates"], "--timeout", 3)
         assert time.perf_counter() - t < 2 and not st["ok"]
-        assert st["error"].startswith("candidates_v3.zarr holds several movie arrays (") and "thumb" in st["error"]
+        assert st["error"].startswith("candidates_v3.zarr holds several image arrays (") and "thumb" in st["error"]
         assert st["error"].endswith(f"open one by its folder, e.g. {os.path.join(gen['candidates'], 'sub', 'movie')}")
         assert ui_remote.modal_dialog() is None and cli("status")["dialog"] is None and win.errors == []
         assert win.doc.movie.path == DAX1 + ".dax"
@@ -461,8 +461,8 @@ def test_an_open_superseded_by_the_user_says_so(win, tmp_path, monkeypatch):
     SlowShare(**{**NAS_SHARE, "movie": (0.5, 0.5)}).install(win, monkeypatch=monkeypatch)
     QTimer.singleShot(150, lambda: win.open_path(b))           # the user clicks another movie meanwhile
     st = cli("open", a)
-    assert st == {"ok": False, "error": "Conv_zscan_000.dax was not opened: another movie was opened "
-                                        "(or the movie closed) meanwhile"}
+    assert st == {"ok": False, "error": "Conv_zscan_000.dax was not opened: another image stack was opened "
+                                        "(or the image stack closed) meanwhile"}
     assert settle(win) and win.doc.movie.path == b
 
 
@@ -512,12 +512,12 @@ def test_next_and_previous_movie_in_the_folder(win, tmp_path):
     st = cli("next")
     assert st["ok"] and st["movie"]["path"] == movies[2] and st["layout"]["mode"] == "Grayscale"
     st = cli("next")
-    assert not st["ok"] and st["error"] == "Conv_zscan_002.dax is the last movie in its folder"
+    assert not st["ok"] and st["error"] == "Conv_zscan_002.dax is the last image stack in its folder"
     assert win.doc.movie.path == movies[2]
     win.browser.set_root(str(tmp_path))                       # the Files dock shows another folder
     assert cli("prev")["movie"]["path"] == movies[1]
     assert cli("prev")["movie"]["path"] == movies[0]
-    assert "is the first movie" in cli("prev")["error"]
+    assert "is the first image stack" in cli("prev")["error"]
     assert win.browser.shown_path == movies[0]
 
 
@@ -552,7 +552,7 @@ def test_next_finds_a_movie_recorded_since_the_folder_was_listed(win, tmp_path):
     st = cli("next")                                           # the folder is listed again, as by Ctrl+.
     assert st["ok"] and st["movie"]["path"] == movies[1][:-5] + "2.dax"
     st = cli("next")
-    assert not st["ok"] and st["error"] == "Conv_zscan_002.dax is the last movie in its folder"
+    assert not st["ok"] and st["error"] == "Conv_zscan_002.dax is the last image stack in its folder"
 
 
 def test_goto_and_contrast(win):

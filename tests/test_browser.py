@@ -295,7 +295,7 @@ def test_files_dock_can_be_shown_again(win):
     act.trigger()
     assert win.files_dock.isVisible()
     names = [a.text() for a in win.menuBar().actions()[0].menu().actions()]
-    assert "&Next Movie in Folder" in names and "&Previous Movie in Folder" in names
+    assert "&Next Stack in Folder" in names and "&Previous Stack in Folder" in names
 
 
 @pytest.mark.async_view

@@ -259,7 +259,7 @@ def layout_from_settings(s, n_frames):
         c, z, t = k, L // k, 1
     elif n < L:                        # stopped early: whole z steps only
         c, z, t = k, n // k, 1
-        note = f"Only {n} of the {L} z-scan frames are in the movie (acquisition stopped early?)."
+        note = f"Only {n} of the {L} z-scan frames are in the image stack (acquisition stopped early?)."
     elif n % L == 0:                   # HAL's z waveform repeats: one z stack per L frames
         c, z, t = k, L // k, n // L
     else:

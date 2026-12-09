@@ -504,7 +504,7 @@ def test_an_aborted_hal_movie_shows_its_whole_z_steps(win, tmp_path):
         f.truncate(177 * 128 * 128 * 2)
     assert win.open_path(path)
     assert (win.doc.nc, win.doc.nz, win.doc.z) == (3, 59, 29)
-    assert "Only 177 of the 180 z-scan frames are in the movie" in win.note_label.toolTip()
+    assert "Only 177 of the 180 z-scan frames are in the image stack" in win.note_label.toolTip()
 
 
 # ---- opening while loading ----------------------------------------------------------------------

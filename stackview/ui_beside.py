@@ -104,7 +104,7 @@ class Beside(QObject):
         self._done = None             # (told below)
         if isinstance(meta.error, NeedsChoice):
             if not ask_array:
-                result = self._failed(f"{os.path.basename(meta.path)} holds several movie arrays: "
+                result = self._failed(f"{os.path.basename(meta.path)} holds several image arrays: "
                                       f"open one by its folder")
             else:
                 array_path = self.win.choose_array(meta.error.candidates, meta.error.default)
@@ -222,7 +222,7 @@ class Beside(QObject):
             self._mismatch = True
             self._cancel()
             self.planes, self._drawn = {}, None
-            self.canvas.clear(f"{d.movie.name}: open a movie on the left to compare it with")
+            self.canvas.clear(f"{d.movie.name}: open an image stack on the left to compare it with")
             return
         why = self.mirror(main)
         self._mismatch = bool(why)

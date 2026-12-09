@@ -30,7 +30,7 @@ def open_movie(path, array_path=None, choose=None):
         from . import merfish
         if merfish.is_experiment(p):
             return merfish.open_image(merfish.open_dataset(p))
-        raise OpenError(f"Not a .dax movie, zarr store, TIFF or MERlin output folder:\n{p}")
+        raise OpenError(f"Not a .dax file, zarr store, TIFF or MERlin output folder:\n{p}")
     # an array's folder, metadata or chunk file opens that array (if it is a movie)
     return ZarrMovie(root, array_path, choose, prefer=array_path_of(root, p))
 

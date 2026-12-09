@@ -1,4 +1,4 @@
-"""Run StackView: python -m stackview [movie.dax | movie.zarr | movie.inf]
+"""Run StackView: python -m stackview [stack.dax | stack.zarr | stack.inf]
 
 The window comes first. On the lab PC every .py/.pyc file Python opens costs ~2 ms (it is
 scanned on access; numpy's are opened twice, its .pyc files being checked against their

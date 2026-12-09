@@ -169,7 +169,7 @@ def test_ambiguous_words_give_every_candidate_and_no_path(nas):
     assert out["ok"] and not out["unique"] and out["path"] is None
     assert sorted(c["project"] for c in out["candidates"]) == ["20260901_hrct_H1_sample3",
                                                                "20261022_RPE1_hrct_full_3nM"]
-    assert all(c["kind"] == "movie" for c in out["candidates"]) and "2 movies match: choose one." in out["notes"]
+    assert all(c["kind"] == "movie" for c in out["candidates"]) and "2 image stacks match: choose one." in out["notes"]
     out = find(nas, "rpe1 round 11 fov 2")                      # H11C12 or H10C11
     assert not out["unique"] and [c["round"] for c in out["candidates"]] == ["H10C11", "H11C12"]
     assert [c["reason"].split("; round ")[1] for c in out["candidates"]] == [
@@ -300,7 +300,7 @@ def test_words_about_how_to_show_the_movie_leave_the_match_certain(nas, tmp_path
                          ("hrct_h1 H11C12 9 647 channel", "--channel 647")):
         out = find(nas, text)
         assert out["ok"] and out["unique"] and out["path"] == want, (text, out)
-        assert any("about how to show the movie" in n and option in n for n in out["notes"]), (text, out["notes"])
+        assert any("about how to show the image stack" in n and option in n for n in out["notes"]), (text, out["notes"])
     out = find(nas, "FOV 9 of H11C12 in hrct_h1 in color")
     assert out["query"]["view"] == ["color"] and out["query"]["project"] == ["hrct_h1"]
     out = find(nas, "FOV 9 of H11C12 in hrct_h1 in color now")    # another word no project has: not certain
@@ -332,7 +332,7 @@ def test_everyday_ways_of_naming_the_channels_leave_the_match_certain(nas):
         out = find(nas, text)
         assert out["ok"] and out["unique"] and out["path"] == want, (text, out)
         if option:
-            assert any("about how to show the movie" in n and option in n for n in out["notes"]), (text, out["notes"])
+            assert any("about how to show the image stack" in n and option in n for n in out["notes"]), (text, out["notes"])
         assert not any("--channel 3" in n or "--channel 2" in n or "--channels" in n for n in out["notes"]), out
     out = find(nas, "FOV 9 of H11C12 in hrct_h1, the 647 and 488 channels")     # several: --channels
     assert out["unique"] and any("'488 channels'" in n and "--channels C,C" in n for n in out["notes"]), out

@@ -386,12 +386,12 @@ def parser():
     view.add_argument("--no-raise", action="store_true", help="leave the window where it is")
     p = _Parser(prog="stackctl", description="Remote control of the StackView window; prints one JSON object.")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
-    s = sub.add_parser("open", parents=[common, view], help="open a movie (starts StackView if needed)")
+    s = sub.add_parser("open", parents=[common, view], help="open an image stack (starts StackView if needed)")
     s.add_argument("path", help=".dax, .zarr, .inf, or a file inside a store")
     s.add_argument("--launch-timeout", type=_seconds, default=LAUNCH_TIMEOUT_S, help=argparse.SUPPRESS)
     sub.add_parser("goto", parents=[common, view], help="move to a position, change the display")
     for name, word in (("next", "next"), ("prev", "previous")):
-        s = sub.add_parser(name, parents=[common], help=f"{word} movie in the folder of the movie shown "
+        s = sub.add_parser(name, parents=[common], help=f"{word} image stack in the folder of the image stack shown "
                                                         f"(--round: the same FOV in the {word} round)")
         s.add_argument("--round", action="store_true",
                        help=f"the same FOV (file name) in the {word} round of the experiment, as the Files dock "
@@ -404,10 +404,10 @@ def parser():
     s.add_argument("--min", type=_number, help="Set: minimum displayed value")
     s.add_argument("--max", type=_number, help="Set: maximum displayed value")
     s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
-    s = sub.add_parser("beside", parents=[common], help="show a movie beside the movie shown, at its position and "
-                                                         "with its display (--close: no movie beside)")
+    s = sub.add_parser("beside", parents=[common], help="show an image stack beside the image stack shown, at its position and "
+                                                         "with its display (--close: no image stack beside)")
     s.add_argument("path", nargs="?", help=".dax, .zarr, .inf, or a file inside a store")
-    s.add_argument("--close", action="store_true", help="close the movie beside")
+    s.add_argument("--close", action="store_true", help="close the image stack beside")
     s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
     s = sub.add_parser("genes", parents=[common],
                        help="MERFISH: which genes' transcripts are drawn over the image, and how (waits until "
@@ -434,11 +434,11 @@ def parser():
     s.add_argument("--y", type=_number)
     s.add_argument("--fov", type=int, help="MERFISH: show this FOV (numbered from 0, as MERlin does)")
     s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
-    sub.add_parser("status", parents=[common], help="the window, its movie, layout, position, contrast")
+    sub.add_parser("status", parents=[common], help="the window, its image stack, layout, position, contrast")
     s = sub.add_parser("snapshot", parents=[common], help="PNG of what the image area shows")
     s.add_argument("out", help="the .png file to write")
     sub.add_parser("windows", help="the StackView windows running")
-    s = sub.add_parser("find", help="movie paths from loose words (without the app)")
+    s = sub.add_parser("find", help="image stack paths from loose words (without the app)")
     s.add_argument("terms", nargs="+", help='e.g. FOV 9 H11C12 hrct_h1')
     s.add_argument("--roots", help="share roots to search, separated by ; (default: settings.json find_roots)")
     return p
@@ -532,7 +532,7 @@ def run(argv, directory=None):
         args = {"path": path, **_view_args(a)}
     elif a.cmd == "beside":
         if a.close == bool(a.path):
-            raise UsageError("give the path of a movie, or --close")
+            raise UsageError("give the path of an image stack, or --close")
         if a.close:
             args = {"close": True}
         else:

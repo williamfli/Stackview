@@ -140,7 +140,7 @@ def test_a_new_movie_shown_is_mirrored_and_close_leaves_the_movie_beside(win):
     assert wait_until(lambda: not win.beside.loading())
     assert win.beside.doc.z == win.doc.z and drawn_beside(win, frames_of(ZARR2))
     win.close_document()
-    assert win.beside.doc is not None and "open a movie on the left" in win.canvas2.message
+    assert win.beside.doc is not None and "open an image stack on the left" in win.canvas2.message
 
 
 def test_a_failed_open_beside_is_a_note_and_a_newer_one_wins(win, tmp_path):

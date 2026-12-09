@@ -1,7 +1,7 @@
 @echo off
 rem StackView launcher. Runs the stackview conda env's Python directly (no activation needed).
-rem Usage: run_stackview.bat [movie.dax, movie.zarr or movie.inf]   (or drop a movie onto this file)
-rem A relative movie path is taken from the caller's folder; the caller's folder is left unchanged.
+rem Usage: run_stackview.bat [stack.dax, stack.zarr or stack.inf]   (or drop an image stack onto this file)
+rem A relative path is taken from the caller's folder; the caller's folder is left unchanged.
 setlocal
 set "SV_PY=%USERPROFILE%\miniconda3\envs\stackview\python.exe"
 set "SV_MOVIE="
@@ -34,8 +34,8 @@ popd
 endlocal & exit /b %SV_RC%
 :network_folder
 echo StackView: "%SV_ARG%" was not found.
-echo A relative movie path does not work from a network folder: cmd.exe cannot start there
+echo A relative path does not work from a network folder: cmd.exe cannot start there
 echo and uses %SystemRoot% instead. Give the full path, for example
 echo     run_stackview.bat "\\server\share\folder\movie.zarr"
-echo or start StackView and drag the movie onto its window (or use File ^> Open).
+echo or start StackView and drag the image stack onto its window (or use File ^> Open).
 endlocal & exit /b 2

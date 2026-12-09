@@ -194,7 +194,7 @@ def test_a_merlin_folder_dropped_opens_with_its_transcripts(win, tree):
 
 def test_what_cannot_be_shown_leaves_a_note(win, tree):
     drop(win, os.path.join(tree["loose"], "notes.txt"))
-    assert win.doc is None and any("notes.txt is not a movie" in n for n in win.notes())
+    assert win.doc is None and any("notes.txt is not an image stack" in n for n in win.notes())
     assert same(win.browser.root, tree["loose"])
     drop(win, os.path.join(tree["d"], "gone.dax"))
     assert any("gone.dax could not be shown" in n for n in win.notes())

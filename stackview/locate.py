@@ -40,7 +40,7 @@ MAX_PAIRS = 16                 # (project, round) pairs whose FOV path is checke
 MAX_SHOWN = 40                 # candidates returned at most
 STOP = {"open", "show", "view", "load", "display", "please", "the", "a", "an", "of", "in", "at", "from", "for",
         "and", "to", "on", "me", "project", "projects", "experiment", "experiments", "movie", "file", "folder",
-        "share", "data", "dataset", "fovs", "movies", "files", "image", "images", "with", "only", "just", "nas",
+        "share", "data", "dataset", "fovs", "movies", "files", "image", "images", "stack", "stacks", "with", "only", "just", "nas",
         "showing", "shown", "shows", "displaying", "displayed", "viewing", "using"}
 FOV_WORDS = {"fov", "field", "position", "pos", "#"}
 ROUND_WORDS = {"round", "rnd", "hyb", "cycle"}
@@ -130,19 +130,19 @@ def parse(words):
             q.numbers.append(int(nxt))
             i += 1
         elif low in POSITION_WORDS and nxt.isdigit():          # "at z 30": where to look, not what
-            q.notes.append(f"'{t} {nxt}' is a position in the movie, not used to find it (give it to open: "
+            q.notes.append(f"'{t} {nxt}' is a position in the image stack, not used to find it (give it to open: "
                            f"--{POSITION_WORDS[low]} {nxt}).")
             i += 1
         elif low.isdigit() and nxt.casefold() == "channels" and int(low) <= MAX_CHANNELS:
             q.view.append(f"{t} {nxt}")                            # "all 3 channels": a count, not channel 3
-            q.notes.append(f"'{t} {nxt}' is about how to show the movie, not used to find it (give it to open: "
+            q.notes.append(f"'{t} {nxt}' is about how to show the image stack, not used to find it (give it to open: "
                            f"--mode composite).")
             i += 1
         elif (low in CHANNEL_WORDS and nxt.isdigit()) or (low.isdigit() and nxt.casefold() in CHANNEL_WORDS):
             number = low if low.isdigit() else nxt                 # "channel 647", "the 647 channel"
             several = "channels" in (low, nxt.casefold())          # "the 647 and 488 channels"
             q.view.append(f"{t} {nxt}")
-            q.notes.append(f"'{t} {nxt}' is about how to show the movie, not used to find it (give it to open: "
+            q.notes.append(f"'{t} {nxt}' is about how to show the image stack, not used to find it (give it to open: "
                            + ("--channels C,C)." if several else f"--channel {number})."))
             i += 1
         elif low in ("nas", "share") and nxt.isdigit():
@@ -236,7 +236,7 @@ def set_view_aside(q, names):
     if ALL_WORDS & set(view):                          # "all channels", "both colours": every channel drawn
         options = ["--mode composite" if o == "--channels C,C" else o for o in options]
         options = list(dict.fromkeys(options)) or ["--mode composite"]
-    q.notes.append(f"{', '.join(map(repr, view))} {'is' if len(view) == 1 else 'are'} about how to show the movie, "
+    q.notes.append(f"{', '.join(map(repr, view))} {'is' if len(view) == 1 else 'are'} about how to show the image stack, "
                    f"not used to find it" + (f" (give it to open: {' or '.join(options)})." if options else "."))
 
 
@@ -539,5 +539,5 @@ def find(words, roots=DEFAULT_ROOTS, fs=None):
         return done()
     if len(movies) == 1:
         return done(unique=True, path=movies[0]["path"])
-    out["notes"].append(f"{len(movies)} movies match: choose one.")
+    out["notes"].append(f"{len(movies)} image stacks match: choose one.")
     return done()

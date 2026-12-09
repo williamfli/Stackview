@@ -72,7 +72,7 @@ class DaxMovie:
             raise DaxError(f"File not found: {self.path}")
         if not os.path.isfile(inf_path):
             raise DaxError(f"No .inf file next to {self.name}.\n"
-                           "HAL writes it when the movie is closed; the recording may still be running.")
+                           "HAL writes it when the image stack is closed; the recording may still be running.")
         info, big = parse_inf(inf_path)
         m = _DIMS.match(info.get("frame dimensions", ""))
         if not m:

@@ -754,7 +754,7 @@ def test_stackctl_next_and_prev_round(served, tmp_path):
     st = cli("prev", "--round")
     assert st["error"] == "Conv_zscan_003.dax: H1U2 is the first round of its experiment"
     st = cli("next")                                                   # next: still in the folder
-    assert not st["ok"] and st["error"] == "Conv_zscan_003.dax is the last movie in its folder"
+    assert not st["ok"] and st["error"] == "Conv_zscan_003.dax is the last image stack in its folder"
     help_text = remote.parser()._subparsers._group_actions[0].choices["next"].format_help()
     assert "--round" in help_text
 
@@ -783,7 +783,7 @@ def test_stackctl_next_round_shows_the_experiment_when_the_files_dock_shows_anot
     st = cli("prev", "--round", "--no-raise")
     assert st["ok"] and st["movie"]["path"] == fov(exp, "H1U2", 5)
     win.close_document()
-    assert cli("next", "--round") == {"ok": False, "error": "no movie is open"}
+    assert cli("next", "--round") == {"ok": False, "error": "no image stack is open"}
 
 
 # ---- review round 2 ---------------------------------------------------------------------------

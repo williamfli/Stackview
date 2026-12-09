@@ -65,7 +65,7 @@ from .ui_contrast import ContrastPanel
 from .ui_dims import DimensionBar
 from .ui_merfish import GenesPanel, Merfish, SpotLayer
 
-OPEN_FILTER = "Movies (*.dax *.inf *.tif *.tiff .zarray .zgroup zarr.json);;All files (*)"
+OPEN_FILTER = "Image stacks (*.dax *.inf *.tif *.tiff .zarray .zgroup zarr.json);;All files (*)"
 PREFETCH_SHARE = 0.75      # prefetch at most this share of the frame cache (the nearest frames)
 DRAG_PREVIEW_STEP = 2      # while a slider is dragged, draw every 2nd pixel when zoomed out
 RAPID_S = 0.15             # ... and while positions follow each other this fast (a held arrow key)
@@ -221,7 +221,7 @@ def _several_arrays(path, choice):
     elif not store.lower().endswith(".zarr"):   # a file inside the store (e.g. its .zgroup)
         store = os.path.dirname(store)
     names = ", ".join(p or "(root)" for p, _ in choice.candidates)
-    return (f"{os.path.basename(store)} holds several movie arrays ({names}): open one by its folder, "
+    return (f"{os.path.basename(store)} holds several image arrays ({names}): open one by its folder, "
             f"e.g. {os.path.join(store, *choice.default.split('/'))}")
 
 
@@ -516,8 +516,8 @@ class MainWindow(QMainWindow):
         self._action(m, "Open &Folder (Zarr, MERFISH)...", self.open_folder_dialog, "Ctrl+Shift+O")
         # Ctrl+. and Ctrl+, (ImageJ's > and < keys): a focused slider moves on arrows and
         # PgUp/PgDn with any modifier, so those cannot step through the folder
-        self._action(m, "&Next Movie in Folder", lambda: self._step_movie(+1, Qt.Key_Period), "Ctrl+.")
-        self._action(m, "&Previous Movie in Folder", lambda: self._step_movie(-1, Qt.Key_Comma), "Ctrl+,")
+        self._action(m, "&Next Stack in Folder", lambda: self._step_movie(+1, Qt.Key_Period), "Ctrl+.")
+        self._action(m, "&Previous Stack in Folder", lambda: self._step_movie(-1, Qt.Key_Comma), "Ctrl+,")
         # the same FOV in the next / previous round: Ctrl+Shift+. and Ctrl+Shift+,, one sequence
         # each: Windows offers a press of them to the shortcuts both as Ctrl+Shift+. and as Ctrl+>
         # (the shifted key, US keyboard), and a press matching two sequences is ambiguous to Qt,
@@ -655,7 +655,7 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, title, message)
 
     def open_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open movie", self._start_dir(), OPEN_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open image stack", self._start_dir(), OPEN_FILTER)
         if path:
             self.open_path(path)
 
@@ -666,7 +666,7 @@ class MainWindow(QMainWindow):
             self.open_path(path)
 
     def open_beside_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open movie beside", self._start_dir(), OPEN_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open image stack beside", self._start_dir(), OPEN_FILTER)
         if path:
             self.open_beside(path)
 
@@ -1938,7 +1938,7 @@ class MainWindow(QMainWindow):
             if where["open"]:
                 self.open_path(where["open"])
             elif where["kind"] == "file":
-                self.add_note([f"{name} is not a movie StackView opens (.dax, .zarr, .tif, a MERlin output folder)."])
+                self.add_note([f"{name} is not an image stack StackView opens (.dax, .zarr, .tif, a MERlin output folder)."])
             if where["select"] and not where["open"]:
                 b.select_folder(where["select"], expand=True)
             if done is not None:
