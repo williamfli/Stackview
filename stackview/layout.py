@@ -188,9 +188,12 @@ class Layout:
     z: int = 1
     t: int = 1
     names: list = None                # channel names (len c) or None -> C1..Cn
-    source: str = "hal"               # 'hal' or 'pixels'
+    source: str = "hal"               # 'hal', 'pixels', 'merlin' (a MERlin mosaic) or 'tiff' (the file's own)
     note: str = ""                    # a problem worth a status-bar note ('' = none)
     detail: dict = field(default_factory=dict)
+    order: int = 0                    # the file's frame order (hyperstack.ORDERS): 0 = channel fastest
+    shown: tuple = None               # the channels drawn at first (indices), None = all
+    colors: tuple = None              # their colours (one per channel), None = ImageJ's defaults
 
     @property
     def is_hyperstack(self):
@@ -199,7 +202,8 @@ class Layout:
     def describe(self):
         """Status-bar text, e.g. 'HAL settings: 3 channels (750/647/488), 40 z'. A plain stack
         says what was found and why it is not split into channels."""
-        head = "HAL settings" if self.source == "hal" else "Guessed from pixel values"
+        head = {"hal": "HAL settings", "merlin": "MERlin mosaic", "tiff": "TIFF"}.get(self.source,
+                                                                                    "Guessed from pixel values")
         if not self.is_hyperstack:
             k = self.detail.get("k" if self.source == "hal" else "guess", 1)
             if k <= 1:

@@ -37,7 +37,7 @@ import re
 import threading
 import time
 
-from .browse import DAX, DIR, ZARR, path_key
+from .browse import DAX, DIR, TIFF, ZARR, path_key
 from .presets import config_dir
 
 FILE = "listings3.json"
@@ -49,7 +49,7 @@ MAX_FOLDERS = 2000
 MAX_ITEMS = 20000               # a larger folder is not kept
 MIN_RUN = 3                     # names numbered one after the other packed as one run, from this many
 LOCK_WAIT_S = 2.0               # a save waits this long at most for another window's (then saves anyway)
-_CODE = {DIR: "d", DAX: "x", ZARR: "z"}
+_CODE = {DIR: "d", DAX: "x", ZARR: "z", TIFF: "t"}      # (a StackView without "t" takes such a listing as not kept)
 _KIND = {c: k for k, c in _CODE.items()}
 _NUMBERED = re.compile(r"^(.*?)(\d+)(\D*)$")     # prefix, the last number, the rest (Conv_zscan_ 007 .dax)
 

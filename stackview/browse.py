@@ -23,8 +23,9 @@ import re
 import stat
 import sys
 
-DIR, DAX, ZARR = "dir", "dax", "zarr"
-MOVIES = (DAX, ZARR)
+DIR, DAX, ZARR, TIFF = "dir", "dax", "zarr", "tiff"
+MOVIES = (DAX, ZARR, TIFF)
+MOVIE_SUFFIXES = (".dax", ".zarr", ".inf", ".tif", ".tiff")     # paths that name a movie
 _HIDDEN = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM if hasattr(stat, "FILE_ATTRIBUTE_HIDDEN") else 0
 _SKIP_PREFIX = (".", "$", "@", "#")     # dot files, $RECYCLE.BIN, NAS folders (@eaDir, #recycle)
 _DIGITS = re.compile(r"(\d+)")
@@ -58,6 +59,8 @@ def entry_kind(entry):
             kind = ZARR if low.endswith(".zarr") else DIR
         elif low.endswith(".dax"):
             kind = DAX
+        elif low.endswith((".tif", ".tiff")):
+            kind = TIFF
         else:
             return None
         if _HIDDEN and entry.stat(follow_symlinks=False).st_file_attributes & _HIDDEN:
@@ -91,7 +94,7 @@ def _kind(folder, name, attrs, tag):
         is_dir = os.path.isdir(os.path.join(folder, name))
     if is_dir:
         return ZARR if low.endswith(".zarr") else DIR
-    return DAX if low.endswith(".dax") else None
+    return DAX if low.endswith(".dax") else TIFF if low.endswith((".tif", ".tiff")) else None
 
 
 @functools.lru_cache(maxsize=1)
@@ -263,3 +266,70 @@ def default_root(movie_path):
     or share root."""
     folder = canon(ntpath.dirname(ntpath.normpath(movie_path)))
     return parent_dir(folder) or folder
+
+
+def _round_like(folder):
+    """Whether a folder of movies is a round of an experiment by its place: named as HAL
+    names rounds, or in a folder named Experiments."""
+    p = canon(folder)
+    up = parent_dir(p)
+    return bool(is_round_name(ntpath.basename(p.rstrip("\\")))
+                or (up and ntpath.basename(up.rstrip("\\")).casefold() == "experiments"))
+
+
+def movie_root(movie_path):
+    r"""The folder to show for a movie dropped on the Files dock, to move through what it
+    belongs to: the experiment (the folder of its rounds) for a movie of a round
+    (...\Experiments\H1C2\Conv_zscan_000.zarr), else the movie's own folder (its
+    neighbours). Never above a drive or share root."""
+    folder = canon(ntpath.dirname(ntpath.normpath(movie_path)))
+    return (parent_dir(folder) or folder) if _round_like(folder) else folder
+
+
+def place(path, is_store=lambda p: None, is_merfish=lambda p: False, lister=None):
+    r"""Where something dropped on the Files dock belongs: {"kind", "root", "open", "select"}.
+    root: the folder the dock shows, the level from which what was dropped is best moved
+    through; open: the movie (or MERlin output folder) to open, or None; select: a folder to
+    select and expand in the dock, or None.
+
+        a movie (.dax, .inf, .tif, a zarr store or a file in one)   kind "movie": opened; root movie_root()
+        a MERlin output folder                                      kind "merfish": opened; root: the folder above
+        a round (a folder of movies)       kind "round": its first movie opened; root: the folder of the rounds
+        an experiment (a folder of rounds) kind "experiment": root: itself
+        a project (it holds Experiments)   kind "project": root: its Experiments folder
+        any other folder                   kind "folder": root: itself
+        any other file                     kind "file": root: its folder (nothing opened)
+
+    is_store(path) -> the zarr store's root or None (io_zarr.find_store_root); is_merfish(path)
+    (merfish.is_experiment). Reads the folder's listing (one listing; a few quick requests
+    besides): run it off the UI thread. Raises OSError when the path cannot be reached."""
+    lister = lister or list_folder
+    p = canon(os.path.abspath(path))
+    low = p.lower()
+    if not os.path.isdir(p):
+        if not os.path.exists(p):
+            raise FileNotFoundError(2, "No such file or folder", p)
+        store = is_store(p)
+        if store:                      # a chunk or metadata file of a store
+            return {"kind": "movie", "root": movie_root(store), "open": p, "select": None}
+        if low.endswith(MOVIE_SUFFIXES):
+            return {"kind": "movie", "root": movie_root(p), "open": p, "select": None}
+        return {"kind": "file", "root": parent_dir(p) or p, "open": None, "select": None}
+    store = is_store(p)
+    if store:
+        return {"kind": "movie", "root": movie_root(store), "open": p, "select": None}
+    if is_merfish(p):
+        return {"kind": "merfish", "root": parent_dir(p) or p, "open": p, "select": p}
+    items = lister(p)
+    movies = [n for n, k in items if k in MOVIES]
+    if movies:                         # a round: its first movie (FOV 0), the rounds beside it listed
+        up = parent_dir(p)
+        root = up if up and _round_like(p) else p
+        return {"kind": "round", "root": root, "open": ntpath.join(p, movies[0]), "select": None}
+    names = [n for n, _ in items]
+    if any(is_round_name(n) for n in names) or ntpath.basename(p.rstrip("\\")).casefold() == "experiments":
+        return {"kind": "experiment", "root": p, "open": None, "select": None}
+    exp = next((n for n in names if n.casefold() == "experiments"), None)
+    if exp is not None:
+        return {"kind": "project", "root": canon(ntpath.join(p, exp)), "open": None, "select": None}
+    return {"kind": "folder", "root": p, "open": None, "select": None}

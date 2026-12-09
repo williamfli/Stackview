@@ -69,6 +69,14 @@ def main(argv=None):
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("StackView")
+    if sys.platform == "win32":        # the taskbar shows StackView's icon, not python's
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StackView.Viewer")
+        except Exception:
+            pass
+    from .icon import app_icon
+    app.setWindowIcon(app_icon())
     from .ui_main import MainWindow    # (waits for numpy, if the thread has not imported it yet)
     win = MainWindow()
 

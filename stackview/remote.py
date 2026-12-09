@@ -37,8 +37,9 @@ LAUNCH_ENV = "STACKVIEW_LAUNCH_TOKEN"   # set for a StackView started by stackct
 LAUNCH_TIMEOUT_S = 30.0                 # a StackView started by `open` must take commands by then
 EXTRA_WAIT_S = 5.0                      # the CLI waits this much longer than the command's timeout
 TIMEOUTS = {"open": 60.0, "beside": 60.0, "next": 60.0, "prev": 60.0, "snapshot": 60.0, "goto": 30.0, "contrast": 30.0,
-            "status": 10.0}
-CHANGES = ("open", "goto", "next", "prev", "contrast", "beside")     # change the image: refused while a dialog is open
+            "status": 10.0, "genes": 180.0, "view": 180.0}
+# change the image: refused while a dialog is open
+CHANGES = ("open", "goto", "next", "prev", "contrast", "beside", "genes", "view")
 MODES = ("composite", "color", "grayscale")
 _ERROR_FILE_NOT_FOUND, _ERROR_PIPE_BUSY = 2, 231
 
@@ -408,14 +409,38 @@ def parser():
     s.add_argument("path", nargs="?", help=".dax, .zarr, .inf, or a file inside a store")
     s.add_argument("--close", action="store_true", help="close the movie beside")
     s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
+    s = sub.add_parser("genes", parents=[common],
+                       help="MERFISH: which genes' transcripts are drawn over the image, and how (waits until "
+                            "the transcripts are read); with nothing to change, lists every gene")
+    s.add_argument("--off", action="store_true", help="turn the genes off again (the image alone)")
+    s.add_argument("--only", nargs="+", metavar="GENE", help="draw these genes only")
+    s.add_argument("--show", nargs="+", metavar="GENE", help="draw these genes too")
+    s.add_argument("--hide", nargs="+", metavar="GENE", help="do not draw these genes")
+    s.add_argument("--all", action="store_true", help="draw every gene (blanks stay as they are)")
+    s.add_argument("--none", action="store_true", help="draw no gene")
+    s.add_argument("--blanks", choices=("on", "off"), help="draw the blank barcodes")
+    s.add_argument("--transcripts", choices=("on", "off"), help="draw transcripts at all")
+    s.add_argument("--fovs", choices=("on", "off"), help="FOV outlines and numbers")
+    s.add_argument("--cells", choices=("on", "off"), help="cell boundaries (zoomed in)")
+    s.add_argument("--z-only", choices=("on", "off"), help="only the transcripts of the z shown")
+    s.add_argument("--size", type=int, help="dot size in screen pixels (1-30)")
+    s.add_argument("--opacity", type=_number, help="0.05-1")
+    s.add_argument("--list", action="store_true", help="list every gene with its count in the reply")
+    s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
+    s = sub.add_parser("view", parents=[common], help="zoom and pan the image")
+    s.add_argument("--fit", action="store_true", help="fit the image to the window")
+    s.add_argument("--zoom", type=_number, help="screen pixels per image pixel")
+    s.add_argument("--x", type=_number, help="image pixel to centre on")
+    s.add_argument("--y", type=_number)
+    s.add_argument("--fov", type=int, help="MERFISH: show this FOV (numbered from 0, as MERlin does)")
+    s.add_argument("--no-raise", action="store_true", help="leave the window where it is")
     sub.add_parser("status", parents=[common], help="the window, its movie, layout, position, contrast")
     s = sub.add_parser("snapshot", parents=[common], help="PNG of what the image area shows")
     s.add_argument("out", help="the .png file to write")
     sub.add_parser("windows", help="the StackView windows running")
     s = sub.add_parser("find", help="movie paths from loose words (without the app)")
     s.add_argument("terms", nargs="+", help='e.g. FOV 9 H11C12 hrct_h1')
-    s.add_argument("--roots", help="share roots to search, separated by ; (default: settings.json find_roots, "
-                                   "else Lab_NAS_6 and _8)")
+    s.add_argument("--roots", help="share roots to search, separated by ; (default: settings.json find_roots)")
     return p
 
 
@@ -459,7 +484,7 @@ def _not_found(path, given):
 
 
 def find_roots(directory=None, given=None):
-    """--roots, else settings.json's "find_roots", else locate.DEFAULT_ROOTS."""
+    """--roots, else settings.json's "find_roots", else locate.DEFAULT_ROOTS (none)."""
     if given:
         hosts, base = _share_hosts(directory), os.environ.get("STACKCTL_CWD") or os.getcwd()
         return [_lost_backslash(r, hosts, base) or ntpath.normpath(r)
@@ -483,7 +508,8 @@ def run(argv, directory=None):
     """Run one command; returns the JSON-able reply."""
     a = parser().parse_args(argv)
     if a.cmd == "find":
-        return locate.find(a.terms, find_roots(directory, a.roots))
+        roots = find_roots(directory, a.roots)
+        return locate.find(a.terms, roots) if roots else {"ok": False, "error": locate.NO_ROOTS}
     if a.cmd == "windows":
         wins = live_windows(directory)
         out = []
@@ -514,6 +540,22 @@ def run(argv, directory=None):
             if not os.path.exists(path):
                 return _not_found(path, a.path)
             args = {"path": path}
+    elif a.cmd == "genes":
+        if a.all and a.none:
+            raise UsageError("give one of --all and --none")
+        args = {k: getattr(a, k) for k in ("only", "show", "hide", "size", "opacity") if getattr(a, k) is not None}
+        for k in ("blanks", "transcripts", "fovs", "cells", "z_only"):
+            if getattr(a, k) is not None:
+                args[k] = getattr(a, k) == "on"
+        args.update({k: True for k in ("all", "none", "off") if getattr(a, k)})
+        if a.list or not args:
+            args["list"] = True
+    elif a.cmd == "view":
+        args = {k: getattr(a, k) for k in ("zoom", "x", "y", "fov") if getattr(a, k) is not None}
+        if a.fit:
+            args = {"fit": True}
+        elif not args:
+            raise UsageError("give --fit, --fov N, or --zoom Z and/or --x X --y Y")
     elif a.cmd == "goto":
         args = _view_args(a)
         if not args:

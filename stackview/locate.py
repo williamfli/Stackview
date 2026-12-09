@@ -29,7 +29,9 @@ import time
 from .browse import natural_key
 from .jobs import location
 
-DEFAULT_ROOTS = (r"\\192.0.2.10\Lab_NAS_6", r"\\192.0.2.10\Lab_NAS_8")
+DEFAULT_ROOTS = ()             # no share is built in: settings.json's "find_roots" or --roots name them
+NO_ROOTS = ("no folders to search: list your shares in settings.json as \"find_roots\" "
+            "(e.g. [\"\\\\\\\\server\\\\share\"]) or give --roots")
 PREFIX = "Conv_zscan_"
 LIST_TIMEOUT_S = 20.0          # a share that does not answer is reported after this
 PER_SHARE = 2                  # listings and path checks running at once on one share
@@ -67,7 +69,7 @@ _CONV = re.compile(r"^conv_zscan_(\d+)(?:\.(?:zarr|dax|inf))?$", re.I)
 _DATE = re.compile(r"^(19|20)\d{6}$")
 _ISO_DATE = re.compile(r"^((?:19|20)\d\d)[-_./](\d\d)[-_./](\d\d)$")
 _PROJECT = re.compile(r"^\d{8}_")
-_NAS = re.compile(r"^(?:lab[_-]?)?nas[_-]?(\d+)$", re.I)      # nas6, NAS_6, Lab_NAS_6
+_NAS = re.compile(r"^(?:[a-z]+[_-])?nas[_-]?(\d+)$", re.I)      # nas6, NAS_6, Lab_NAS_6 (any share name ending so)
 _ROOT_NAS = re.compile(r"nas[_\-\s]*0*(\d+)$", re.I)                # the share of a root: ...\Lab_NAS_6
 FORMATS = ("zarr", "dax")
 _SKIP = (".", "#", "@", "$")

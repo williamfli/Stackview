@@ -63,8 +63,9 @@ from .ui_canvas import ImageCanvas, to_qimage
 from .ui_channels import MAX_BOXES, ChannelsPanel
 from .ui_contrast import ContrastPanel
 from .ui_dims import DimensionBar
+from .ui_merfish import GenesPanel, Merfish, SpotLayer
 
-OPEN_FILTER = "Movies (*.dax *.inf .zarray .zgroup zarr.json);;All files (*)"
+OPEN_FILTER = "Movies (*.dax *.inf *.tif *.tiff .zarray .zgroup zarr.json);;All files (*)"
 PREFETCH_SHARE = 0.75      # prefetch at most this share of the frame cache (the nearest frames)
 DRAG_PREVIEW_STEP = 2      # while a slider is dragged, draw every 2nd pixel when zoomed out
 RAPID_S = 0.15             # ... and while positions follow each other this fast (a held arrow key)
@@ -343,6 +344,19 @@ class MainWindow(QMainWindow):
         self.contrast_dock.visibilityChanged.connect(lambda shown: shown and self._request_panel_stats())
         self.addDockWidget(Qt.RightDockWidgetArea, self.contrast_dock)
 
+        self.spot_layer = SpotLayer()  # a MERFISH experiment's transcripts over the image (ui_merfish)
+        self.genes = GenesPanel(self.spot_layer)
+        self.genes_dock = QDockWidget("Genes", self)
+        self.genes_dock.setObjectName("genes")
+        self.genes_dock.setWidget(self.genes)
+        self.genes_dock.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.genes_dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)   # (closed in View)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.genes_dock)
+        self.splitDockWidget(self.channels_dock, self.genes_dock, Qt.Horizontal)   # a column of its own, right of
+        self.splitDockWidget(self.channels_dock, self.contrast_dock, Qt.Vertical)  # Channels over B&C
+        self.genes_dock.hide()         # shown with a MERFISH experiment once View > MERFISH Genes is on
+        self.merfish = Merfish(self, self.canvas, self.genes_dock, self.genes, self.spot_layer)
+
         self.browser = FileBrowser(cache=ListingCache(load=False))     # (read once the window is drawn)
         self.browser.open_requested.connect(self._open_from_browser)
         self.browser.beside_requested.connect(self.open_beside)
@@ -354,6 +368,8 @@ class MainWindow(QMainWindow):
         self.browser.pending_changed.connect(self._plan_ahead)
         self.browser.tree_changed.connect(self._plan_ahead)
         self.browser.rounds_changed.connect(self._rounds_changed)
+        self.browser.dropped.connect(self.show_dropped)
+        self._drop_gen = 0            # counts drops on the Files dock: a newer one wins
         self.files_dock = QDockWidget("Files", self)
         self.files_dock.setObjectName("files")
         self.files_dock.setWidget(self.browser)
@@ -497,7 +513,7 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         m = mb.addMenu("&File")
         self._action(m, "&Open...", self.open_dialog, "Ctrl+O")
-        self._action(m, "Open &Zarr Folder...", self.open_folder_dialog, "Ctrl+Shift+O")
+        self._action(m, "Open &Folder (Zarr, MERFISH)...", self.open_folder_dialog, "Ctrl+Shift+O")
         # Ctrl+. and Ctrl+, (ImageJ's > and < keys): a focused slider moves on arrows and
         # PgUp/PgDn with any modifier, so those cannot step through the folder
         self._action(m, "&Next Movie in Folder", lambda: self._step_movie(+1, Qt.Key_Period), "Ctrl+.")
@@ -540,6 +556,10 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.files_dock.toggleViewAction())
         m.addAction(self.channels_dock.toggleViewAction())
+        self.genes_action = self._action(m, "MERFISH &Genes (transcripts)", self.merfish.set_enabled, "Ctrl+G")
+        self.genes_action.setCheckable(True)
+        self.genes_action.setToolTip("Read and draw the decoded transcripts of a MERlin output, with the Genes dock")
+        self.merfish.action = self.genes_action
         self._update_actions()
 
     def _step_movie(self, delta, key):
@@ -640,7 +660,8 @@ class MainWindow(QMainWindow):
             self.open_path(path)
 
     def open_folder_dialog(self):
-        path = QFileDialog.getExistingDirectory(self, "Open .zarr folder", self._start_dir())
+        path = QFileDialog.getExistingDirectory(self, "Open a .zarr folder or a MERlin output folder",
+                                                self._start_dir())
         if path:
             self.open_path(path)
 
@@ -766,7 +787,10 @@ class MainWindow(QMainWindow):
         doc = Document(movie, self.unsigned16, reader=None)       # the loader reads its planes
         lay, why = layout.layout_from_settings(settings, movie.n_frames)
         guess = False
-        if lay is None and layout.can_guess(movie.n_frames):
+        own = getattr(movie, "layout", None)      # (a MERlin mosaic, an ImageJ hyperstack: the file tells)
+        if lay is None and own is not None:
+            lay = own
+        if lay is None and not hasattr(movie, "merfish") and layout.can_guess(movie.n_frames):
             c = self._guesses.get(movie_key(movie))
             if c is None:
                 guess = True
@@ -844,6 +868,7 @@ class MainWindow(QMainWindow):
         #                                         of the movie a step further, see _step_opens) ...
         self.loader.hold_ahead()      # ... and to the first step through it (its planes may all be in memory)
         self.doc = doc
+        self.merfish.movie_opened(movie)
         self._z_since_open = False
         self._near_timer.stop()
         if not keep and self._guess_keep is None:     # the new image is fitted to the window
@@ -865,10 +890,14 @@ class MainWindow(QMainWindow):
             self._set_layout_label("")
         self._ahead_hold = True       # ... read ahead again once they are asked for
         try:
-            if movie_path:            # (its folder listed once it is ready)
+            experiment = getattr(movie, "merfish", None)
+            if experiment is not None:            # a MERlin output: the Files dock shows the folder it is in
+                self._show_root()
+                self.browser.show_folder(experiment.root)
+            elif movie_path:          # (its folder listed once it is ready)
                 self._show_root()     # (a movie opened before the listing cache was read: in the root)
                 self.browser.show_movie(movie_path, hold=True)
-            self._remember_folders(os.path.dirname(movie_path or ""))
+            self._remember_folders(os.path.dirname((experiment.root if experiment is not None else movie_path) or ""))
             self._layout_changed()
             if guess:
                 self._start_guess(settings, why)
@@ -1240,6 +1269,7 @@ class MainWindow(QMainWindow):
     def close_document(self):
         self._supersede()             # an open still waiting for its metadata too
         self._close_movie()
+        self.merfish.close()
         self._cancel_ahead()
         self._ready_doc = None
         self.browser.release_held()
@@ -1267,6 +1297,8 @@ class MainWindow(QMainWindow):
     def _show_layout(self, lay, settings, why, scores=None):
         if lay.source == "hal":
             tip = settings.path
+        elif lay.source in ("merlin", "tiff"):
+            tip = getattr(self.doc.movie, "path", "") if self.doc is not None else ""
         else:
             tip = f"HAL settings not used: {why}"
             if scores and lay.detail.get("guess", 1) in scores:
@@ -1873,7 +1905,45 @@ class MainWindow(QMainWindow):
 
     def _open_dropped(self, path, mouse):
         self.canvas.set_mouse(mouse)
-        self.open_path(path)
+        if os.path.isdir(path) and io_zarr.find_store_root(path) is None:
+            self.show_dropped(path)   # a folder that is no movie: shown in the Files dock (a round: its first movie)
+        else:
+            self.open_path(path)
+
+    def show_dropped(self, path, done=None):
+        """A file or folder dropped on the Files dock: the dock shows the level from which it
+        is best moved through (browse.place: the experiment of a movie or round, the folder of
+        rounds of a project, the folder above a MERlin output), and the movie it names (a
+        round: its first) opens. What it is, is found on a background thread (a listing on a
+        share); done(place | None) once it is shown (None: it could not be, with a note)."""
+        from . import merfish
+        jobs.gate.user_active()
+        self._drop_gen += 1
+        gen = self._drop_gen
+        name = os.path.basename(path.rstrip("\\/")) or path
+
+        def placed(job):
+            if gen != self._drop_gen or self._closed:
+                return
+            if job.error is not None:
+                why = getattr(job.error, "strerror", None) or str(job.error)
+                self.add_note([f"{name} could not be shown: {why}"])
+                if done is not None:
+                    done(None)
+                return
+            where = job.result
+            b = self.browser
+            if where["root"] and (b.root is None or browse.path_key(where["root"]) != browse.path_key(b.root)):
+                b.set_root(where["root"], by_user=True)
+            if where["open"]:
+                self.open_path(where["open"])
+            elif where["kind"] == "file":
+                self.add_note([f"{name} is not a movie StackView opens (.dax, .zarr, .tif, a MERlin output folder)."])
+            if where["select"] and not where["open"]:
+                b.select_folder(where["select"], expand=True)
+            if done is not None:
+                done(where)
+        self.browser.model.call(lambda: browse.place(path, io_zarr.find_store_root, merfish.is_experiment), path, placed)
 
     def closeEvent(self, event):
         self._closed = True           # (nothing put off until after the first paint starts now)

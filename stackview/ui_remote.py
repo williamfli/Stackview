@@ -16,7 +16,7 @@ import threading
 import time
 import traceback
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication
@@ -287,7 +287,8 @@ class RemoteServer(QObject):
                "window": {"pid": os.getpid(), "id": self.id, "title": w.windowTitle(), "active": w.isActiveWindow(),
                           "minimized": w.isMinimized(), "platform": QGuiApplication.platformName()},
                "files_root": w.browser.root, "opening": w.opening_name, "dialog": modal_dialog(),
-               "loading": w.loading(), "notes": w.notes(), "movie": None, "beside": w.beside.status()}
+               "loading": w.loading(), "notes": w.notes(), "movie": None, "beside": w.beside.status(),
+               "merfish": w.merfish.status()}
         if d is None:
             return out
         m = d.movie
@@ -457,8 +458,9 @@ class RemoteServer(QObject):
             raise BadArgs("mode must be composite, color or grayscale")
         w = self.win
         d = w.doc
+        experiment = w.merfish.ds.root if w.merfish.ds is not None else None
         if d is not None and w.opening_name is None and getattr(d.movie, "path", None) \
-                and browse.path_key(path) == browse.path_key(d.movie.path):
+                and browse.path_key(path) in [browse.path_key(p) for p in (d.movie.path, experiment) if p]:
             w.browser.cancel_pending_open()   # shown already: not opened again, but it stays shown
             self._when_layout_known(req, lambda: self._opened(req, args))
             return
@@ -524,6 +526,103 @@ class RemoteServer(QObject):
                 req.wait(lambda: not w.beside.loading(), lambda: self._done(req, args), f"for {name} to be drawn")
         req.what = f"for {name} to open"
         w.open_beside(path, done, ask_array=False)
+
+    # ---- MERFISH: genes and the view -----------------------------------------------------------
+    def _cmd_genes(self, req, args):
+        """Which genes' transcripts are drawn over a MERFISH experiment, and how; with no
+        change asked, the reply lists every gene and its count."""
+        w = self.win
+        mf = w.merfish
+        if mf.ds is None:
+            raise BadArgs("genes: the image shown is not a MERFISH experiment (open a MERlin output folder)")
+        for key in ("show", "hide", "only"):
+            v = args.get(key)
+            if v is not None and (not isinstance(v, list) or not all(isinstance(n, str) for n in v)):
+                raise BadArgs(f"genes: {key} takes gene names")
+        size, opacity = args.get("size"), args.get("opacity")
+        if size is not None and (isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 30):
+            raise BadArgs("genes: size is a whole number of pixels from 1 to 30")
+        if opacity is not None and (isinstance(opacity, bool) or not isinstance(opacity, (int, float))
+                                    or not 0.05 <= opacity <= 1):
+            raise BadArgs("genes: opacity is a number from 0.05 to 1")
+        if args.get("off"):
+            mf.set_enabled(False)
+            return self._done(req, args)
+        mf.set_enabled(True)               # (as View > MERFISH Genes: the transcripts are read now)
+
+        def go():
+            if mf.ds is None or mf.layer.spots is None:
+                req.fail(mf.error or "the experiment was closed while its transcripts were being read")
+                return
+            missing = mf.set_genes(show=args.get("show"), hide=args.get("hide"), only=args.get("only"),
+                                   everything=True if args.get("all") else False if args.get("none") else None,
+                                   blanks=args.get("blanks"))
+            mf.set_options(show_spots=args.get("transcripts"), show_fovs=args.get("fovs"),
+                           show_cells=args.get("cells"), z_only=args.get("z_only"), size=size,
+                           opacity=None if opacity is None else float(opacity))
+            w.canvas.repaint()                # (in view counted for the reply)
+            out = self.status()
+            if args.get("list"):
+                sp = mf.layer.spots
+                out["genes"] = [{"name": g.name, "transcripts": g.count, "blank": g.blank, "shown": bool(on),
+                                 "color": list(g.color)} for g, on in zip(sp.genes, mf.layer.shown)]
+            if missing:
+                out.update(ok=False, error="no such gene: " + ", ".join(missing) + " (the others were set)")
+            req.reply(out)
+        req.wait(lambda: not mf.loading, go, "for the transcripts to be read")
+
+    def _cmd_view(self, req, args):
+        """Zoom and pan: fit, a zoom centred on an image pixel, or (MERFISH) one FOV."""
+        w = self.win
+        c = w.canvas
+        if w.doc is None or c.image is None:
+            raise BadArgs("view: no image is shown")
+        if args.get("fit"):
+            c.fit()
+            self._done(req, args)
+            return
+
+        def show(x, y, zoom):
+            zoom = min(max(float(zoom), 1 / 64), 64.0)
+            c.zoom, c.fitting = zoom, False
+            c.offset = QPointF(c.width() / 2 - (x + 0.5) * zoom, c.height() / 2 - (y + 0.5) * zoom)
+            c.update()
+            c.report_cursor()
+            c._view_moved()
+            c.view_changed.emit()
+            req.wait(lambda: not w.loading(), lambda: self._done(req, args), "for the view to be drawn", limit=5.0)
+        fov = args.get("fov")
+        if fov is not None:
+            mf = w.merfish
+            if mf.ds is None:
+                raise BadArgs("view: --fov needs a MERFISH experiment")
+
+            def go():
+                polys = mf.layer.fov_polygons() if mf.layer.spots is not None else None
+                if polys is None:
+                    req.fail("the transcripts do not tell where the FOVs lie")
+                elif isinstance(fov, bool) or not isinstance(fov, int) or not 0 <= fov < len(polys):
+                    req.fail(f"FOV numbers go from 0 to {len(polys) - 1}")
+                else:
+                    lo, hi = polys[fov].min(axis=0), polys[fov].max(axis=0)
+                    zoom = 0.9 * min(c.width() / max(hi[0] - lo[0], 1e-6), c.height() / max(hi[1] - lo[1], 1e-6))
+                    show((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, args.get("zoom") or zoom)
+            req.wait(lambda: not mf.loading, go, "for the transcripts to be read")
+            return
+        zoom, x, y = args.get("zoom"), args.get("x"), args.get("y")
+        for v in (zoom, x, y):
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                raise BadArgs("view: zoom, x and y are numbers")
+        if zoom is None and x is None and y is None:
+            raise BadArgs("view: give fit, fov, or zoom and/or x, y (an image pixel to centre on)")
+        if zoom is not None and zoom <= 0:
+            raise BadArgs("view: zoom is above 0 (screen pixels per image pixel)")
+        m = w.doc.movie
+        cx = (c.width() / 2 - c.offset.x()) / c.zoom - 0.5 if x is None else x
+        cy = (c.height() / 2 - c.offset.y()) / c.zoom - 0.5 if y is None else y
+        if not (0 <= cx <= m.width and 0 <= cy <= m.height):
+            raise BadArgs(f"view: x, y must lie in the image ({m.width} x {m.height})")
+        show(cx, cy, c.zoom if zoom is None else zoom)
 
     def _cmd_next(self, req, args):
         (self._step_round if args.get("round") else self._step)(req, args, +1)

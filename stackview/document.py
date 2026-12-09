@@ -102,6 +102,7 @@ class Document:
         self.retries = {}                 # file frame -> times read again so far
         self.user_range = False           # the user set a display range (B&C, preset limits)
         self.frame_names = None           # the file's colours: frame f is frame_names[f % k]
+        self._names_map = None            # ... or, set: the frame map they name the channels of (apply_layout)
         self.auto_layout = None           # the layout detected at open, until another conversion
         self.layout_generation = 0        # counts Stack to Hyperstack / Hyperstack to Stack
         if self.uses_fixed_range:
@@ -317,15 +318,24 @@ class Document:
         file's order (ImageJ's default colours), at `position` (c, z, t), else at plane
         `keep_plane`, else at the middle z (plain stack: the middle plane)."""
         if lay.is_hyperstack:
-            self.to_hyperstack(lay.c, lay.z, lay.t, 0, hs.COMPOSITE, from_file=True)
+            self.to_hyperstack(lay.c, lay.z, lay.t, lay.order, hs.COMPOSITE, from_file=True)
             self.auto_layout = lay
+            if lay.colors and len(lay.colors) == self.nc:
+                for ch, colour in zip(self.channels, lay.colors):
+                    ch.color = tuple(colour)
+            if lay.shown is not None and self.composite:
+                self.active = [i in lay.shown for i in range(self.nc)]
+                self.c = next((i for i, on in enumerate(self.active) if on), 0)
+                self._fix_active()
         self.frame_names = tuple(lay.names) if lay.names else None
+        # (a file whose channels are not the fastest dimension: the names hold for this map)
+        self._names_map = self.frame_map.copy() if lay.names and lay.order else None
         if position is not None:
             self.set_position(*position)
         elif keep_plane is not None:
             self.set_plane(keep_plane)
         else:
-            self.set_position(0, self.nz // 2, 0)
+            self.set_position(self.c if lay.shown is not None and lay.is_hyperstack else 0, self.nz // 2, 0)
 
     def channel_names(self):
         """Names of the channels (e.g. ['750', '647', '488']) while they are the file's
@@ -333,6 +343,8 @@ class Document:
         names = self.frame_names
         if not names or self.nc != len(names):
             return None
+        if getattr(self, "_names_map", None) is not None:
+            return list(names) if np.array_equal(self.frame_map, self._names_map) else None
         if not (self.frame_map.reshape(-1, self.nc) % self.nc == np.arange(self.nc)).all():
             return None
         return list(names)

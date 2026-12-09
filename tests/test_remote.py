@@ -675,7 +675,8 @@ def test_a_dialog_in_the_window_refuses_what_would_change_the_image(win, tmp_pat
 # ---- settings ----------------------------------------------------------------------------------
 def test_find_roots_come_from_the_settings_and_are_kept_by_the_app(tmp_path):
     s = Settings()
-    assert remote.find_roots() == list(remote.locate.DEFAULT_ROOTS)
+    assert remote.find_roots() == []              # none built in: find says how to name them
+    assert remote.run(["find", "fov", "9"]) == {"ok": False, "error": remote.locate.NO_ROOTS}
     os.makedirs(os.path.dirname(s.path), exist_ok=True)
     with open(s.path, "w") as f:
         json.dump({"find_roots": ["\\\\nas\\a", "D:/data"], "presets": {}}, f)

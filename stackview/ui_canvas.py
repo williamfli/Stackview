@@ -40,6 +40,8 @@ class ImageCanvas(QWidget):
     redraw = Signal()               # the view wants another step or more of the image drawn
     view_changed = Signal()         # the user (or fit) zoomed or panned: a canvas beside follows (set_view)
     measured = Signal(object)       # the user drew or cleared a measurement: ((x0, y0), (x1, y1)) or None
+    clicked = Signal(object)        # a left click on the image (no drag): (x, y) in image pixels, fractional
+    painted = Signal()              # the overlay was drawn (what it found in view may have changed)
     MARGIN = 0.125                  # drawn beyond each edge of the view: this share of its size
 
     def __init__(self, parent=None):
@@ -57,6 +59,8 @@ class ImageCanvas(QWidget):
         self.fitting = True
         self.message = None          # drawn over the image, e.g. "Frame 6 could not be read"
         self._drag_from = None
+        self._press_at = None        # where the left button went down (a click if it comes up near there)
+        self.overlay = None          # drawn over the image: paint(painter, canvas) (transcripts: ui_merfish)
         self.measure = None          # ((x0, y0), (x1, y1)): the line measured, in image pixels
         self.measure_mode = False    # a plain left drag measures (else Shift+drag does; a drag pans)
         self._measuring = False      # a measuring drag is under way
@@ -268,12 +272,17 @@ class ImageCanvas(QWidget):
             p.scale(self.step, self.step)
             p.drawImage(0, 0, self.image)
             p.resetTransform()
+            p.setClipping(False)
+            if self.overlay is not None:
+                self.overlay.paint(p, self)
         if self.image is not None and self.measure is not None:
             self._paint_measure(p)
         if self.message:
             p.setPen(QColor(255, 120, 120))
             p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self.message)
         p.end()
+        if self.overlay is not None and self.image is not None:
+            self.painted.emit()
 
     def resizeEvent(self, event):
         if self.fitting:
@@ -300,6 +309,7 @@ class ImageCanvas(QWidget):
             return
         if event.button() == Qt.LeftButton:
             self._drag_from = event.position()
+            self._press_at = QPointF(event.position())
             self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
@@ -326,6 +336,10 @@ class ImageCanvas(QWidget):
         if event.button() == Qt.LeftButton:
             self._drag_from = None
             self.unsetCursor()
+            at, self._press_at = self._press_at, None
+            if (at is not None and self.image is not None
+                    and (event.position() - at).manhattanLength() <= 3 and self.image_pos(at) is not None):
+                self.clicked.emit(((at.x() - self.offset.x()) / self.zoom, (at.y() - self.offset.y()) / self.zoom))
 
     def mouseDoubleClickEvent(self, event):
         if self._wants_measure(event):    # (the second press of a double click measures again)

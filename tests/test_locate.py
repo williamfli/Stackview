@@ -263,8 +263,9 @@ def test_the_share_and_the_format_narrow_the_search(nas):
 
 
 def test_the_share_of_a_root_given_as_server_and_share():
-    # the default roots are \\server\share, which ntpath.basename takes for a drive ('')
-    assert [locate._share_number(r) for r in locate.DEFAULT_ROOTS] == [6, 8]
+    # roots are \\server\share, which ntpath.basename takes for a drive ('')
+    assert [locate._share_number(r) for r in (r"\\192.0.2.10\Lab_NAS_6", r"\\192.0.2.10\Lab_NAS_8")] == [6, 8]
+    assert locate.DEFAULT_ROOTS == ()             # no share is built in
     assert locate._share_number("//192.0.2.10/Lab_NAS_8/") == 8
     assert locate._share_number(r"\\192.0.2.10\Analyzed_data") is None
 

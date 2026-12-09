@@ -1795,6 +1795,7 @@ class FileBrowser(QWidget):
     pending_changed = Signal()           # pending_path changed
     tree_changed = Signal()              # another root, or a movie revealed: the neighbours may differ
     rounds_changed = Signal()            # rows came or went in the rounds beside the movie shown (or their folder)
+    dropped = Signal(str)                # a file or folder was dropped on the dock (the main window places it)
 
     def __init__(self, lister=browse.list_folder, parent=None, cache=None, stamp=browse.folder_stamp,
                  stat_file=os.stat):
@@ -1924,6 +1925,29 @@ class FileBrowser(QWidget):
         lay.addWidget(self.tree, 1)
         lay.addWidget(self.loading)            # (below the list: when it shows or goes, no row moves)
         self._update_bar()
+        self._expand_folder = None             # the folder to expand once a reveal reaches it (select_folder)
+        self.setAcceptDrops(True)              # files and folders dragged from Explorer (see dropEvent)
+        self.path_edit.setAcceptDrops(False)   # (not typed into the path bar as file:/// text)
+
+    # ---- files and folders dropped on the dock ---------------------------------------------
+    @staticmethod
+    def _dropped_paths(event):
+        return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+
+    def dragEnterEvent(self, event):
+        if self._dropped_paths(event):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        if self._dropped_paths(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        """Accept the drop and hand it on once the drop is over (Explorer waits meanwhile)."""
+        paths = self._dropped_paths(event)
+        if paths:
+            event.acceptProposedAction()
+            QTimer.singleShot(0, self, lambda: self.dropped.emit(paths[0]))
 
     # ---- root ------------------------------------------------------------------------------
     @property
@@ -2168,6 +2192,30 @@ class FileBrowser(QWidget):
         self.model.reveal(path, time.monotonic() + REVEAL_HOLD_S if hold else None,
                           experiment if experiment and browse.is_within(experiment, self.root) else None)
 
+    def show_folder(self, path):
+        """The main window opened what the folder `path` holds as one image (a MERlin output):
+        no movie of the tree is the one shown; the root moves to the folder above it when it
+        is outside the root, and its row is selected once listed."""
+        self.shown_path = self.model.shown = None
+        self._round_opening = None
+        self._restoring = False
+        self._drop_name()
+        self._open_timer.stop()
+        self._set_pending(None)
+        self._step_after_reveal = None
+        if self.root is None or not browse.is_within(path, self.root):
+            self.set_root(browse.parent_dir(path) or path)
+        self.select_folder(path)
+
+    def select_folder(self, path, expand=False):
+        """Select the row of a folder below the root (its parents listed and expanded on the
+        way), without opening anything; expand: and expand it (its movies listed)."""
+        self._expand_folder = browse.path_key(path) if expand else None
+        self._moves_at_reveal = self._moves
+        self._roots_at_show = self._roots
+        self._used_at_reveal = self._used
+        self.model.reveal(path)
+
     def neighbours(self, path):
         """(previous, next) movie in the folder of `path` as the tree lists it: None at either
         end. When the tree shows that folder but not `path` in it (not listed yet, or a round
@@ -2358,6 +2406,9 @@ class FileBrowser(QWidget):
                     tree.scrollTo(index, QAbstractItemView.PositionAtCenter)
         finally:
             self._revealing = False
+        expand, self._expand_folder = getattr(self, "_expand_folder", None), None
+        if expand is not None and expand == browse.path_key(index.data(PATH_ROLE)) and index.data(KIND_ROLE) == DIR:
+            tree.expand(index)
         if step is not None and step[0] == browse.path_key(index.data(PATH_ROLE)) \
                 and index.data(KIND_ROLE) in MOVIES:
             if not self._step_tree(index, step[1]) and step[2]:     # (the step asked for before it was revealed)

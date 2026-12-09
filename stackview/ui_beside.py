@@ -205,6 +205,7 @@ class Beside(QObject):
         d.c, d.z, d.t = main.c, main.z, main.t
         d.channels = [replace(ch) for ch in main.channels]
         d.frame_names = main.frame_names
+        d._names_map = main._names_map
         d.layout_generation = main.layout_generation
         d.pending_ranges = {}
         return None
