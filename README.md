@@ -6,6 +6,10 @@ A small, fast viewer for microscope movies written by [HAL-4000](https://github.
 (`.dax` and `.zarr`), TIFF stacks and decoded MERFISH output. It does the few things a day at the
 microscope needs (open a movie, split it into channels and z, set brightness and contrast, step
 through fields of view and rounds) without the wait, and stays responsive on slow network shares.
+Its hyperstacks and Brightness & Contrast follow [ImageJ](https://imagej.net/ij/)
+([Schneider et al. 2012](https://doi.org/10.1038/nmeth.2089)) and [Fiji](https://fiji.sc)
+([Schindelin et al. 2012](https://doi.org/10.1038/nmeth.2019)), and its MERFISH transcript view
+follows Xingjie Pan's [MERFISHViewerXP](https://github.com/xingjiepan/MERFISHViewerXP).
 
 ![StackView showing a MERFISH run (made-up data)](docs/screenshot.png)
 
