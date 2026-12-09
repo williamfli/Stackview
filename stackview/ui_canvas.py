@@ -9,6 +9,10 @@ pixels: its start and end pixel and the length between them (in pixels, from pix
 pixel centre) are written over the image until the next measurement, Esc, or a new image of
 another size.
 
+A box drawn with a right drag is zoomed to (the box in the middle of the view, the view
+BOX_VIEW times its size) and sent as boxed (the window sets the contrast from its pixels); a
+right click without a drag sends menu.
+
 The image may be shown turned by quarter turns (rotation; the data never change): zoom, pan,
 fit and the view's edges are in the turned view, while every pixel the canvas reports or
 takes (the cursor, measurements, render_area) is the image's own."""
@@ -46,7 +50,10 @@ class ImageCanvas(QWidget):
     measured = Signal(object)       # the user drew or cleared a measurement: ((x0, y0), (x1, y1)) or None
     clicked = Signal(object)        # a left click on the image (no drag): (x, y) in image pixels, fractional
     painted = Signal()              # the overlay was drawn (what it found in view may have changed)
+    boxed = Signal(object)          # a box was drawn (right drag): (x0, y0, x1, y1) in image pixels, x1, y1 past it
+    menu = Signal(object)           # a right click (no drag): the global point, for a menu
     MARGIN = 0.125                  # drawn beyond each edge of the view: this share of its size
+    BOX_VIEW = 3.0                  # after a box is drawn the view is this many times the box
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -68,6 +75,8 @@ class ImageCanvas(QWidget):
         self.measure = None          # ((x0, y0), (x1, y1)): the line measured, in image pixels
         self.measure_mode = False    # a plain left drag measures (else Shift+drag does; a drag pans)
         self._measuring = False      # a measuring drag is under way
+        self._box_from = None        # where the right button went down
+        self.box = None              # (x0, y0, x1, y1): the box being drawn, in image pixels
         self._mouse = None           # last mouse position in the widget, None when outside
         self.rotation = 0            # quarter turns clockwise the image is shown turned by (0-3)
         self._redraw_timer = QTimer(self)    # coalesces the view changes of one event burst
@@ -197,6 +206,34 @@ class ImageCanvas(QWidget):
         p.fillRect(box, QColor(0, 0, 0, 170))
         p.setPen(QColor(255, 230, 0))
         p.drawText(box, Qt.AlignCenter, text)
+
+    # ---- a box: zoom and contrast --------------------------------------------------------------
+    def _box_rect(self, box):
+        """The widget rectangle of a box of image pixels."""
+        (ua, va), (ub, vb) = self.view_xy(box[0], box[1]), self.view_xy(box[2], box[3])
+        return QRectF(QPointF(self.offset.x() + ua * self.zoom, self.offset.y() + va * self.zoom),
+                      QPointF(self.offset.x() + ub * self.zoom, self.offset.y() + vb * self.zoom)).normalized()
+
+    def zoom_to_box(self, box):
+        """Put the box in the middle of the view, the view BOX_VIEW times its size."""
+        r = self._box_rect(box)
+        centre = (r.center() - self.offset) / self.zoom         # in the turned view
+        bw, bh = r.width() / self.zoom, r.height() / self.zoom
+        zoom = min(self.width() / (self.BOX_VIEW * bw), self.height() / (self.BOX_VIEW * bh))
+        self.zoom = min(max(zoom, 1 / 64), 64.0)
+        self.offset = QPointF(self.width() / 2, self.height() / 2) - centre * self.zoom
+        self.fitting = False
+        self.update()
+        self.report_cursor()
+        self._view_moved()
+        self.view_changed.emit()
+
+    def _paint_box(self, p):
+        r = self._box_rect(self.box)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 3))
+        p.drawRect(r)
+        p.setPen(QPen(QColor(255, 230, 0), 1))
+        p.drawRect(r)
 
     @staticmethod
     def step_for_zoom(zoom):
@@ -347,6 +384,8 @@ class ImageCanvas(QWidget):
                 self.overlay.paint(p, self)
         if self.image is not None and self.measure is not None:
             self._paint_measure(p)
+        if self.image is not None and self.box is not None:
+            self._paint_box(p)
         if self.message:
             p.setPen(QColor(255, 120, 120))
             p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self.message)
@@ -381,9 +420,16 @@ class ImageCanvas(QWidget):
             self._drag_from = event.position()
             self._press_at = QPointF(event.position())
             self.setCursor(Qt.ClosedHandCursor)
+        elif event.button() == Qt.RightButton:
+            self._box_from = QPointF(event.position())
 
     def mouseMoveEvent(self, event):
-        if self._measuring and self.image is not None:
+        if self._box_from is not None and self.image is not None and (
+                self.box is not None or (event.position() - self._box_from).manhattanLength() > 3):
+            (ax, ay), (bx, by) = self._pixel_clamped(self._box_from), self._pixel_clamped(event.position())
+            self.box = (min(ax, bx), min(ay, by), max(ax, bx) + 1, max(ay, by) + 1)
+            self.update()
+        elif self._measuring and self.image is not None:
             m = (self.measure[0], self._pixel_clamped(event.position()))
             if m != self.measure:
                 self.measure = m
@@ -400,6 +446,15 @@ class ImageCanvas(QWidget):
         self.report_cursor()
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.RightButton and self._box_from is not None:
+            self._box_from = None
+            box, self.box = self.box, None
+            if box is None:
+                self.menu.emit(event.globalPosition().toPoint())
+            else:
+                self.zoom_to_box(box)
+                self.boxed.emit(box)
+            return
         if event.button() == Qt.LeftButton and self._measuring:
             self._measuring = False
             return
@@ -420,6 +475,11 @@ class ImageCanvas(QWidget):
         self.activated.emit()
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.box is not None:     # give the box up
+            self._box_from = self.box = None
+            self.update()
+            event.accept()
+            return
         if event.key() == Qt.Key_Escape and self.measure is not None:
             self.clear_measure()
             event.accept()

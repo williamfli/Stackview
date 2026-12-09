@@ -43,12 +43,12 @@ import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFontMetrics, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QGridLayout, QInputDialog,
-                               QLabel, QMainWindow, QMessageBox, QVBoxLayout, QWidget)
+                               QLabel, QMainWindow, QMenu, QMessageBox, QVBoxLayout, QWidget)
 
 from . import browse, io_zarr, jobs, layout
 from . import hyperstack as hs
 from . import presets as ps
-from .contrast import plane_stats
+from .contrast import auto_adjust, plane_stats
 from .document import Document, FrameReadError, PlaneMissing
 from .frame_cache import FrameCache, movie_key
 from .io_open import open_movie
@@ -328,6 +328,9 @@ class MainWindow(QMainWindow):
         self.canvas2.cursor_pixel.connect(self._cursor_moved)
         self.canvas2.activated.connect(self._image_activated)
         self.canvas2.hide()
+        for c in (self.canvas, self.canvas2):
+            c.boxed.connect(self.box_contrast)
+            c.menu.connect(self._image_menu)
         self.canvas.measured.connect(self.canvas2.set_measure)    # one measurement on both images
         self.canvas2.measured.connect(self.canvas.set_measure)
         main_label, beside_label = QLabel(), QLabel()
@@ -575,16 +578,17 @@ class MainWindow(QMainWindow):
         a = m.addMenu("&Color")
         self.channels_action = self._action(a, "&Channels Tool...", self.show_channels, "Ctrl+Shift+Z")
         a = m.addMenu("&Transform")       # (ImageJ's names; only the display turns, never the data)
-        self._action(a, "Rotate 90 Degrees &Right", lambda: self.rotate_view(+1), "Ctrl+R")
-        self._action(a, "Rotate 90 Degrees &Left", lambda: self.rotate_view(-1), "Ctrl+L")
+        turns = [self._action(a, "Rotate 90 Degrees &Right", lambda: self.rotate_view(+1), "Ctrl+R"),
+                 self._action(a, "Rotate 90 Degrees &Left", lambda: self.rotate_view(-1), "Ctrl+L")]
         self.browser.path_edit.installEventFilter(self)     # (its Redo key: see eventFilter)
 
         m = mb.addMenu("&View")
-        self._action(m, "&Fit to Window", self.fit_to_window, "Ctrl+0")
+        fit = self._action(m, "&Fit to Window", self.fit_to_window, "Ctrl+0")
         m.addSeparator()
         self.measure_action = self._action(m, "&Measure Tool (or Shift+Drag)", self.set_measure_mode, "Ctrl+M")
         self.measure_action.setCheckable(True)
-        self._action(m, "C&lear Measurement (Esc)", self.clear_measure)
+        clear = self._action(m, "C&lear Measurement (Esc)", self.clear_measure)
+        self.image_actions = [self.measure_action, clear, None, fit, *turns]    # the image's right-click menu
         m.addSeparator()
         m.addAction(self.files_dock.toggleViewAction())
         m.addAction(self.channels_dock.toggleViewAction())
@@ -653,6 +657,34 @@ class MainWindow(QMainWindow):
 
     def clear_measure(self):
         self.canvas.clear_measure()
+
+    def _image_menu(self, at):
+        """A right click in an image: the measure tool, fit and rotate (a right drag draws a
+        box: see box_contrast)."""
+        self._menu = menu = QMenu(self)
+        for a in self.image_actions:
+            menu.addAction(a) if a is not None else menu.addSeparator()
+        menu.popup(at)
+
+    def box_contrast(self, box):
+        """A box was drawn in an image (right drag; the canvas zoomed to it): each channel
+        drawn gets the display range of ImageJ's first Auto click on its pixels in the box."""
+        d = self.doc
+        if d is None:
+            return
+        x0, y0, x1, y1 = box
+        for i in d.shown_channels():
+            try:
+                part = d.plane(c=i)[y0:y1, x0:x1]
+            except FrameReadError:
+                continue
+            if part.size:
+                st = plane_stats(part)
+                lo, hi = auto_adjust(st, 0)[1] or (st.min, st.max)
+                if hi > lo:           # (a flat box says nothing; and (0, 0) would mean Reset)
+                    d.set_display_range(lo, hi, c=i)
+        self.contrast.setup(same_plane=True)
+        self.render()
 
     def rotate_view(self, quarters):
         """Turn the images shown (and the image beside) clockwise by quarter turns, for the

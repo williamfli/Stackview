@@ -135,3 +135,23 @@ def test_rotating_the_view_turns_the_display_and_keeps_the_images_pixels(win):
     assert pixel(c, p) == (v, h - 1 - u)                  # the pixel shown there, in the image's own x, y
     win.rotate_view(-1)
     assert c.rotation == 0 and pixel(c, p) == (x, y)
+
+
+def test_a_right_drag_boxes_zoom_and_contrast_and_a_right_click_offers_the_measure_tool(win):
+    from stackview.contrast import auto_adjust, plane_stats
+    assert win.open_path(ZARR1)
+    c = win.canvas
+    a, b = c.rect().center() - QPoint(150, 100), c.rect().center() - QPoint(70, 40)
+    (x0, y0), (x1, y1) = pixel(c, a), pixel(c, b)
+    drag_right = lambda p, q: (QTest.mousePress(c, Qt.RightButton, Qt.NoModifier, p), QTest.mouseMove(c, q),
+                               QTest.mouseRelease(c, Qt.RightButton, Qt.NoModifier, q))
+    drag_right(a, b)
+    mid = c._centre(((x0 + x1) // 2, (y0 + y1) // 2)) - QPointF(c.rect().center())
+    assert c.box is None and mid.manhattanLength() < 2 * c.zoom + 2      # the box is in the middle
+    assert c.zoom == pytest.approx(min(c.width() / (x1 - x0 + 1), c.height() / (y1 - y0 + 1)) / 3)
+    part = win.doc.plane()[y0:y1 + 1, x0:x1 + 1]
+    lo, hi = auto_adjust(plane_stats(part), 0)[1]
+    assert win.doc.display_range() == (round(lo), round(hi))
+    drag_right(a, a)                                       # no drag: the menu
+    assert win.measure_action in win._menu.actions()
+    win._menu.close()
