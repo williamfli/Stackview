@@ -7,12 +7,16 @@ redraw is sent when the zoom or pan wants another step or leaves the part drawn.
 A line drawn with Shift+drag (or a plain drag while measure_mode is on) measures between two
 pixels: its start and end pixel and the length between them (in pixels, from pixel centre to
 pixel centre) are written over the image until the next measurement, Esc, or a new image of
-another size."""
+another size.
+
+The image may be shown turned by quarter turns (rotation; the data never change): zoom, pan,
+fit and the view's edges are in the turned view, while every pixel the canvas reports or
+takes (the cursor, measurements, render_area) is the image's own."""
 import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
 
@@ -65,6 +69,7 @@ class ImageCanvas(QWidget):
         self.measure_mode = False    # a plain left drag measures (else Shift+drag does; a drag pans)
         self._measuring = False      # a measuring drag is under way
         self._mouse = None           # last mouse position in the widget, None when outside
+        self.rotation = 0            # quarter turns clockwise the image is shown turned by (0-3)
         self._redraw_timer = QTimer(self)    # coalesces the view changes of one event burst
         self._redraw_timer.setSingleShot(True)
         self._redraw_timer.setInterval(0)
@@ -107,9 +112,10 @@ class ImageCanvas(QWidget):
 
     def _pixel_clamped(self, p):
         """The image pixel nearest widget point p (on the image's edge when outside it)."""
-        x = math.floor((p.x() - self.offset.x()) / self.zoom)
-        y = math.floor((p.y() - self.offset.y()) / self.zoom)
-        return (min(max(x, 0), self.size_px.width() - 1), min(max(y, 0), self.size_px.height() - 1))
+        vw, vh = self._view_size()
+        u = math.floor((p.x() - self.offset.x()) / self.zoom)
+        v = math.floor((p.y() - self.offset.y()) / self.zoom)
+        return self._to_image((min(max(u, 0), vw - 1), min(max(v, 0), vh - 1)))
 
     def _wants_measure(self, event):
         return (event.button() == Qt.LeftButton and self.image is not None
@@ -118,7 +124,51 @@ class ImageCanvas(QWidget):
 
     def _centre(self, px):
         """Widget point of the centre of image pixel px."""
-        return QPointF(self.offset.x() + (px[0] + 0.5) * self.zoom, self.offset.y() + (px[1] + 0.5) * self.zoom)
+        u, v = self._to_view(px)
+        return QPointF(self.offset.x() + (u + 0.5) * self.zoom, self.offset.y() + (v + 0.5) * self.zoom)
+
+    # ---- rotation: the turned view and the image -------------------------------------------
+    def set_rotation(self, quarters):
+        """Show the image turned clockwise by this many quarter turns (any integer, kept
+        0-3); the image is fitted again and redraw sent (another part of it is in view)."""
+        quarters %= 4
+        if quarters == self.rotation:
+            return
+        self.rotation = quarters
+        if self.measure is not None:
+            self.update()
+        self.fit()
+        self.redraw.emit()
+
+    def _view_size(self):
+        """(width, height) of the image as shown (turned)."""
+        w, h = self.size_px.width(), self.size_px.height()
+        return (h, w) if self.rotation % 2 else (w, h)
+
+    def _to_view(self, px):
+        """Image pixel -> the pixel of the turned view it is shown at."""
+        x, y = px
+        w, h = self.size_px.width(), self.size_px.height()
+        return [(x, y), (h - 1 - y, x), (w - 1 - x, h - 1 - y), (y, w - 1 - x)][self.rotation]
+
+    def _to_image(self, vp):
+        """Pixel of the turned view -> the image pixel shown there."""
+        u, v = vp
+        w, h = self.size_px.width(), self.size_px.height()
+        return [(u, v), (v, h - 1 - u), (w - 1 - u, h - 1 - v), (w - 1 - v, u)][self.rotation]
+
+    def _rect_to_image(self, r):
+        """A part (u0, v0, u1, v1) of the turned view -> the part (x0, y0, x1, y1) of the image."""
+        u0, v0, u1, v1 = r
+        w, h = self.size_px.width(), self.size_px.height()
+        return [(u0, v0, u1, v1), (v0, h - u1, v1, h - u0), (w - u1, h - v1, w - u0, h - v0),
+                (w - v1, u0, w - v0, u1)][self.rotation]
+
+    def _image_transform(self):
+        """Image coordinates -> turned-view coordinates (both in image pixels)."""
+        w, h = self.size_px.width(), self.size_px.height()
+        dx, dy = [(0, 0), (h, 0), (w, h), (0, w)][self.rotation]
+        return QTransform().translate(dx, dy).rotate(90 * self.rotation)
 
     def _paint_measure(self, p):
         a, b = self._centre(self.measure[0]), self._centre(self.measure[1])
@@ -149,12 +199,18 @@ class ImageCanvas(QWidget):
         if self.image is None or QSize(width, height) != self.size_px:
             if width == 0 or height == 0:
                 return 1
+            if self.rotation % 2:
+                width, height = height, width
             return self.step_for_zoom(min(self.width() / width, self.height() / height))
         return self.step_for_zoom(self.zoom)
 
     def _visible(self):
         """The image pixels (x0, y0, x1, y1) inside the widget (empty when panned away)."""
-        w, h = self.size_px.width(), self.size_px.height()
+        return self._rect_to_image(self._visible_view())
+
+    def _visible_view(self):
+        """The pixels (u0, v0, u1, v1) of the turned view inside the widget."""
+        w, h = self._view_size()
         x0 = max(0, math.floor(-self.offset.x() / self.zoom))
         y0 = max(0, math.floor(-self.offset.y() / self.zoom))
         x1 = min(w, math.ceil((self.width() - self.offset.x()) / self.zoom))
@@ -162,8 +218,10 @@ class ImageCanvas(QWidget):
         return x0, y0, x1, y1
 
     def _margin(self):
-        return (math.ceil(self.MARGIN * self.width() / self.zoom),
-                math.ceil(self.MARGIN * self.height() / self.zoom))
+        """The margin (x, y) drawn beyond the view, in image pixels."""
+        mx, my = (math.ceil(self.MARGIN * self.width() / self.zoom),
+                  math.ceil(self.MARGIN * self.height() / self.zoom))
+        return (my, mx) if self.rotation % 2 else (mx, my)
 
     def render_area(self, width, height, step=1):
         """The part (x0, y0, x1, y1) of a width x height image to draw at `step`: what the
@@ -220,7 +278,7 @@ class ImageCanvas(QWidget):
 
     def fit(self):
         self.fitting = True
-        w, h = self.size_px.width(), self.size_px.height()
+        w, h = self._view_size()
         if self.image is None or w == 0 or h == 0:
             return
         self.zoom = min(self.width() / w, self.height() / h)
@@ -253,10 +311,11 @@ class ImageCanvas(QWidget):
         """Widget point -> integer image pixel (x, y), or None outside the image."""
         if self.image is None:
             return None
-        x = math.floor((p.x() - self.offset.x()) / self.zoom)
-        y = math.floor((p.y() - self.offset.y()) / self.zoom)
-        if 0 <= x < self.size_px.width() and 0 <= y < self.size_px.height():
-            return x, y
+        u = math.floor((p.x() - self.offset.x()) / self.zoom)
+        v = math.floor((p.y() - self.offset.y()) / self.zoom)
+        vw, vh = self._view_size()
+        if 0 <= u < vw and 0 <= v < vh:
+            return self._to_image((u, v))
         return None
 
     # ---- Qt events ----------------------------------------------------------------------
@@ -267,7 +326,8 @@ class ImageCanvas(QWidget):
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
             p.translate(self.offset)
             p.scale(self.zoom, self.zoom)
-            p.setClipRect(QRectF(0, 0, self.size_px.width(), self.size_px.height()))
+            p.setClipRect(QRectF(0, 0, *self._view_size()))
+            p.setTransform(self._image_transform(), combine=True)
             p.translate(self.area[0], self.area[1])
             p.scale(self.step, self.step)
             p.drawImage(0, 0, self.image)

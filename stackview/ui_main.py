@@ -52,7 +52,7 @@ from .contrast import plane_stats
 from .document import Document, FrameReadError, PlaneMissing
 from .frame_cache import FrameCache, movie_key
 from .io_open import open_movie
-from .io_zarr import OpenCancelled
+from .io_zarr import OpenCancelled, find_store_root
 from .listing_cache import ListingCache
 from .loader import AHEAD, OPEN, FrameLoader
 from .metadata import MetaReader, NeedsChoice
@@ -65,7 +65,10 @@ from .ui_contrast import ContrastPanel
 from .ui_dims import DimensionBar
 from .ui_merfish import GenesPanel, Merfish, SpotLayer
 
-OPEN_FILTER = "Image stacks (*.dax *.inf *.tif *.tiff .zarray .zgroup zarr.json);;All files (*)"
+OPEN_FILTER = "Image stacks (*.dax *.inf *.tif *.tiff *.zarr);;All files (*)"
+# the one channel drawn when an image stack opens (if it has a channel of that name): the
+# environment variable if set (empty: every channel), else settings.json "default_channel"
+DEFAULT_CHANNEL = os.environ.get("STACKVIEW_DEFAULT_CHANNEL")
 PREFETCH_SHARE = 0.75      # prefetch at most this share of the frame cache (the nearest frames)
 DRAG_PREVIEW_STEP = 2      # while a slider is dragged, draw every 2nd pixel when zoomed out
 RAPID_S = 0.15             # ... and while positions follow each other this fast (a held arrow key)
@@ -156,6 +159,33 @@ class _Dock(QDockWidget):
     def initStyleOption(self, option):
         super().initStyleOption(option)
         option.title = self.title.replace("&", "&&")
+
+
+class _OpenDialog(QFileDialog):
+    """File > Open's dialog, browsed at the experiment level: a .dax or .inf file, or a zarr
+    store picked as a whole. Open on a store, or a double-click on it (which enters the
+    folder), returns the store at once, so the dialog never shows a store's inside. Qt's own
+    dialog: the native one cannot be kept out of a folder."""
+
+    def __init__(self, parent, title, start):
+        super().__init__(parent, title, start, OPEN_FILTER)
+        self.setOption(QFileDialog.DontUseNativeDialog)
+        self.setFileMode(QFileDialog.ExistingFile)
+        self.store = None
+        self.directoryEntered.connect(self._take_store)
+
+    def accept(self):
+        files = self.selectedFiles()
+        if not (files and self._take_store(files[0])):
+            super().accept()
+
+    def _take_store(self, path):
+        root = find_store_root(path)
+        if root is None or self.store is not None:
+            return False
+        self.store = root
+        QDialog.accept(self)          # (QFileDialog.accept would go into the folder)
+        return True
 
 
 def preload_openers():
@@ -528,7 +558,6 @@ class MainWindow(QMainWindow):
         self._action(m, "&Refresh Files", self.browser.refresh, "F5")
         m.addSeparator()
         self._action(m, "Open &Beside...", self.open_beside_dialog)
-        self._action(m, "Open Zarr Folder Be&side...", self.open_beside_folder_dialog)
         self.close_beside_action = self._action(m, "Close B&eside", self.beside.close)
         m.addSeparator()
         self.close_action = self._action(m, "&Close", self.close_document, "Ctrl+W")
@@ -545,6 +574,9 @@ class MainWindow(QMainWindow):
         self._action(a, "&Brightness/Contrast...", self.show_contrast, "Ctrl+Shift+C")
         a = m.addMenu("&Color")
         self.channels_action = self._action(a, "&Channels Tool...", self.show_channels, "Ctrl+Shift+Z")
+        a = m.addMenu("&Transform")       # (ImageJ's names; only the display turns, never the data)
+        self._action(a, "Rotate 90 Degrees &Right", lambda: self.rotate_view(+1), "Ctrl+R")
+        self._action(a, "Rotate 90 Degrees &Left", lambda: self.rotate_view(-1), "Ctrl+L")
         self.browser.path_edit.installEventFilter(self)     # (its Redo key: see eventFilter)
 
         m = mb.addMenu("&View")
@@ -622,6 +654,17 @@ class MainWindow(QMainWindow):
     def clear_measure(self):
         self.canvas.clear_measure()
 
+    def rotate_view(self, quarters):
+        """Turn the images shown (and the image beside) clockwise by quarter turns, for the
+        rest of the session; the cursor, measurements and status keep the image's pixels."""
+        if self.canvas.overlay is not None:       # (the transcripts are drawn unturned)
+            self.add_note(["The view cannot be rotated while MERFISH genes are shown."])
+            return
+        turn = self.canvas.rotation + quarters
+        self.canvas2.set_rotation(turn)
+        self.canvas.set_rotation(turn)
+        self._update_status()
+
     def fit_to_window(self):
         self.canvas.fit()
         self._image_activated()
@@ -655,7 +698,7 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, title, message)
 
     def open_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open image stack", self._start_dir(), OPEN_FILTER)
+        path = self._pick_movie("Open image stack")
         if path:
             self.open_path(path)
 
@@ -666,14 +709,19 @@ class MainWindow(QMainWindow):
             self.open_path(path)
 
     def open_beside_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open image stack beside", self._start_dir(), OPEN_FILTER)
+        path = self._pick_movie("Open image stack beside")
         if path:
             self.open_beside(path)
 
-    def open_beside_folder_dialog(self):
-        path = QFileDialog.getExistingDirectory(self, "Open .zarr folder beside", self._start_dir())
-        if path:
-            self.open_beside(path)
+    def _pick_movie(self, title):
+        """The path picked in an _OpenDialog, None if cancelled."""
+        dlg = _OpenDialog(self, title, self._start_dir())
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        if dlg.store is not None:
+            return dlg.store
+        files = dlg.selectedFiles()
+        return files[0] if files else None
 
     def open_beside(self, path, done=None, ask_array=True):
         """Show the movie at `path` beside the movie shown, at its position and with its
@@ -698,10 +746,14 @@ class MainWindow(QMainWindow):
         return PREFETCH_SHARE / (2 if self.beside.doc is not None else 1)
 
     def _start_dir(self):
-        """The open movie's folder, else the last folder used (also from earlier sessions)."""
+        """The open movie's folder, else the last folder used (also from earlier sessions);
+        never a folder inside a zarr store: the folder holding the store instead."""
         if self.doc is not None and getattr(self.doc.movie, "path", None):
-            return os.path.dirname(self.doc.movie.path)
-        return self.settings.last_dir or os.path.expanduser("~")
+            folder = os.path.dirname(self.doc.movie.path)
+        else:
+            folder = self.settings.last_dir or os.path.expanduser("~")
+        root = find_store_root(folder)
+        return os.path.dirname(root) if root is not None else folder
 
     def choose_array(self, candidates, default):
         labels = [f"{p or '(root)'}   {tuple(a.shape)} {a.dtype}" for p, a in candidates]
@@ -806,6 +858,10 @@ class MainWindow(QMainWindow):
         keep = shown is not None and not guess and self._layout_key(doc) == shown[0]
         if keep:                      # same frame size and layout: same c, z, t, zoom and pan
             doc.set_position(*shown[1])
+        names = doc.channel_names() if doc.composite else None
+        only = DEFAULT_CHANNEL if DEFAULT_CHANNEL is not None else str(self.settings.other.get("default_channel") or "")
+        if names and only in names:   # every image stack opens with only that channel drawn
+            doc.set_active_channels([names.index(only)])
         doc.start_auto_ranges()
         if ranges is not None and not guess and not doc.uses_fixed_range and ranges[0] == len(doc.channels):
             for i, (lo, hi) in ranges[1].items():     # (Next/Previous Round: the contrast kept)

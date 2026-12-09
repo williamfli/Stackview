@@ -120,3 +120,18 @@ def test_remote_status_gives_the_measurement(win):
     st = cli("status")["measure"]
     (x0, y0), (x1, y1) = c.measure
     assert st == {"start": [x0, y0], "end": [x1, y1], "length": round(math.hypot(x1 - x0, y1 - y0), 3)}
+
+
+def test_rotating_the_view_turns_the_display_and_keeps_the_images_pixels(win):
+    assert win.open_path(OTHER_SIZE)                      # 300 x 200: a quarter turn shows it 200 x 300
+    c = win.canvas
+    w, h = c.size_px.width(), c.size_px.height()
+    p = c.rect().center() + QPoint(15, -25)
+    x, y = pixel(c, p)
+    win.rotate_view(+1)
+    assert c.rotation == 1 and c._view_size() == (h, w)
+    u = math.floor((p.x() - c.offset.x()) / c.zoom)
+    v = math.floor((p.y() - c.offset.y()) / c.zoom)
+    assert pixel(c, p) == (v, h - 1 - u)                  # the pixel shown there, in the image's own x, y
+    win.rotate_view(-1)
+    assert c.rotation == 0 and pixel(c, p) == (x, y)

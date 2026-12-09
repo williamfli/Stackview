@@ -157,7 +157,7 @@ def test_a_movie_picked_in_file_open_wins_over_a_step_still_to_open(win, tmp_pat
     """Ctrl+. then at once File > Open (its dialog open longer than the step's pause): the
     movie picked stays, even while its folder is still being listed (slowly, as on the NAS)."""
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QDialog, QFileDialog
+    from PySide6.QtWidgets import QDialog
     exp = tmp_path / "Exp"
     src = os.path.join(DAX_SET, "H1U2", "Conv_zscan_007")
     for rnd in ("R1", "R2"):
@@ -175,8 +175,8 @@ def test_a_movie_picked_in_file_open_wins_over_a_step_still_to_open(win, tmp_pat
         dlg = QDialog(win)
         QTimer.singleShot(400, dlg.accept)
         dlg.exec()
-        return picked, ""
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", pick)
+        return picked
+    monkeypatch.setattr(win, "_pick_movie", pick)
     win.browser.step_movie(+1)
     win.open_dialog()
     assert win.doc.movie.path == picked

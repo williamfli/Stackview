@@ -574,6 +574,8 @@ class Merfish(QObject):
             self.canvas.update()
 
     def _start(self):
+        self.win.canvas2.set_rotation(0)      # (the transcripts are drawn unturned)
+        self.canvas.set_rotation(0)
         self.canvas.overlay = self.layer
         self.dock.show()
         if self.layer.spots is None and not self.loading and self.error is None:

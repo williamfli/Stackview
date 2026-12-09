@@ -742,3 +742,13 @@ def test_the_dock_shows_the_mode_of_a_stack_to_hyperstack_in_color(win, gen):
     win._cursor_moved((1, 1))
     assert win.pixel_label.text() == f"x=1, y=1, value=c1:{int(win.doc.plane(c=0)[1, 1])}"
     assert plane_stats(win.doc.plane()).max == win.contrast.stats.max
+
+
+def test_every_image_opens_with_only_the_750_channel_drawn(win, monkeypatch):
+    from stackview import ui_main
+    monkeypatch.setattr(ui_main, "DEFAULT_CHANNEL", "750")
+    assert win.open_path(DAX1)
+    assert ticks(win.channels) == "x.." and win.doc.shown_channels() == [0]
+    win.set_display(mode="Composite", channels=[0, 1, 2])
+    assert win.open_path(DAX2)                            # the next image too, whatever was drawn
+    assert ticks(win.channels) == "x.." and win.doc.shown_channels() == [0]

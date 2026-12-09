@@ -3,6 +3,7 @@ import sys
 
 os.environ.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")  # before numpy: MKL crash in this env
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["STACKVIEW_DEFAULT_CHANNEL"] = ""   # images open with every channel drawn (test_channels tests the 750 default)
 if os.path.isdir(r"C:\Windows\Fonts"):     # (offscreen Qt finds no fonts by itself: text measured as boxes)
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
