@@ -27,8 +27,8 @@ follows Xingjie Pan's [MERFISHViewerXP](https://github.com/xingjiepan/MERFISHVie
 - **Drag and drop** an image stack, a round, an experiment or a project folder; the Files dock moves to the
   level that fits.
 - **Side by side**: a second image stack beside the first, sharing z, channels, contrast, zoom and pan.
-- **Measure** a distance in pixels with Shift+drag.
-- **Box**: right-drag a box to set the contrast from its pixels and zoom in around it.
+- **Box**: drag a box to set the contrast from its pixels and zoom in around it.
+- **Measure** a distance in pixels with a right-drag.
 - **MERFISH** (optional, View > MERFISH Genes): decoded transcripts drawn over the mosaic image,
   coloured by gene, with a Genes dock to choose genes and colours, FOV outlines, cell boundaries and
   click-to-identify. Modelled on [MERFISHViewerXP](https://github.com/xingjiepan/MERFISHViewerXP).
@@ -68,12 +68,12 @@ folders that hold your projects in `%APPDATA%\StackView\settings.json`:
 
 | Key | Action |
 | --- | --- |
-| Mouse wheel / drag | zoom / pan |
+| Mouse wheel / middle-drag | zoom / pan |
+| Drag | box: contrast from its pixels, zoom in around it |
 | Double-click, Ctrl+0 | fit the image to the window |
 | Ctrl+. / Ctrl+, | next / previous field of view |
 | Ctrl+Shift+. / Ctrl+Shift+, | the same field of view in the next / previous round |
-| Shift+drag, Ctrl+M | measure a distance |
-| Right-drag | box: contrast from its pixels, zoom in around it |
+| Right-drag (or Shift+drag) | measure a distance |
 | Right-click | menu: Measure Tool, Fit to Window, Rotate |
 | Ctrl+G | MERFISH genes on / off |
 

@@ -1,15 +1,15 @@
-"""Image display widget: fit-to-window, mouse-wheel zoom, drag to pan, cursor tracking.
+"""Image display widget: fit-to-window, mouse-wheel zoom, middle drag to pan, cursor tracking.
 
 The image is drawn only where the widget shows it (plus a margin for panning), and only
 every step-th pixel when zoomed out: render_area() says which part of a frame to draw, and
 redraw is sent when the zoom or pan wants another step or leaves the part drawn.
 
-A line drawn with Shift+drag (or a plain drag while measure_mode is on) measures between two
+A line drawn with a right drag (or Shift+drag, or a plain drag while measure_mode is on) measures between two
 pixels: its start and end pixel and the length between them (in pixels, from pixel centre to
 pixel centre) are written over the image until the next measurement, Esc, or a new image of
 another size.
 
-A box drawn with a right drag is zoomed to (the box in the middle of the view, the view
+A box drawn with a left drag is zoomed to (the box in the middle of the view, the view
 BOX_VIEW times its size) and sent as boxed (the window sets the contrast from its pixels); a
 right click without a drag sends menu.
 
@@ -50,7 +50,7 @@ class ImageCanvas(QWidget):
     measured = Signal(object)       # the user drew or cleared a measurement: ((x0, y0), (x1, y1)) or None
     clicked = Signal(object)        # a left click on the image (no drag): (x, y) in image pixels, fractional
     painted = Signal()              # the overlay was drawn (what it found in view may have changed)
-    boxed = Signal(object)          # a box was drawn (right drag): (x0, y0, x1, y1) in image pixels, x1, y1 past it
+    boxed = Signal(object)          # a box was drawn (left drag): (x0, y0, x1, y1) in image pixels, x1, y1 past it
     menu = Signal(object)           # a right click (no drag): the global point, for a menu
     MARGIN = 0.125                  # drawn beyond each edge of the view: this share of its size
     BOX_VIEW = 3.0                  # after a box is drawn the view is this many times the box
@@ -73,9 +73,10 @@ class ImageCanvas(QWidget):
         self._press_at = None        # where the left button went down (a click if it comes up near there)
         self.overlay = None          # drawn over the image: paint(painter, canvas) (transcripts: ui_merfish)
         self.measure = None          # ((x0, y0), (x1, y1)): the line measured, in image pixels
-        self.measure_mode = False    # a plain left drag measures (else Shift+drag does; a drag pans)
+        self.measure_mode = False    # a plain left drag measures too (else a right or Shift+drag does)
         self._measuring = False      # a measuring drag is under way
-        self._box_from = None        # where the right button went down
+        self._box_from = None        # where the left button went down (a drag draws a box)
+        self._right_at = None        # where the right button went down (a drag measures, a click: menu)
         self.box = None              # (x0, y0, x1, y1): the box being drawn, in image pixels
         self._mouse = None           # last mouse position in the widget, None when outside
         self.rotation = 0            # quarter turns clockwise the image is shown turned by (0-3)
@@ -417,24 +418,30 @@ class ImageCanvas(QWidget):
             self.measured.emit(self.measure)
             return
         if event.button() == Qt.LeftButton:
-            self._drag_from = event.position()
-            self._press_at = QPointF(event.position())
-            self.setCursor(Qt.ClosedHandCursor)
+            self._box_from = self._press_at = QPointF(event.position())
         elif event.button() == Qt.RightButton:
-            self._box_from = QPointF(event.position())
+            self._right_at = QPointF(event.position())
+        elif event.button() == Qt.MiddleButton:
+            self._drag_from = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
-        if self._box_from is not None and self.image is not None and (
-                self.box is not None or (event.position() - self._box_from).manhattanLength() > 3):
-            (ax, ay), (bx, by) = self._pixel_clamped(self._box_from), self._pixel_clamped(event.position())
-            self.box = (min(ax, bx), min(ay, by), max(ax, bx) + 1, max(ay, by) + 1)
-            self.update()
-        elif self._measuring and self.image is not None:
+        if (self._right_at is not None and not self._measuring and self.image is not None
+                and (event.position() - self._right_at).manhattanLength() > 3
+                and self.image_pos(self._right_at) is not None):
+            px = self.image_pos(self._right_at)      # a right drag measures from where it began
+            self._measuring, self.measure = True, (px, px)
+        if self._measuring and self.image is not None:
             m = (self.measure[0], self._pixel_clamped(event.position()))
             if m != self.measure:
                 self.measure = m
                 self.update()
                 self.measured.emit(m)
+        elif self._box_from is not None and self.image is not None and (
+                self.box is not None or (event.position() - self._box_from).manhattanLength() > 3):
+            (ax, ay), (bx, by) = self._pixel_clamped(self._box_from), self._pixel_clamped(event.position())
+            self.box = (min(ax, bx), min(ay, by), max(ax, bx) + 1, max(ay, by) + 1)
+            self.update()
         elif self._drag_from is not None:
             self.offset += event.position() - self._drag_from
             self._drag_from = event.position()
@@ -446,23 +453,24 @@ class ImageCanvas(QWidget):
         self.report_cursor()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.RightButton and self._box_from is not None:
-            self._box_from = None
-            box, self.box = self.box, None
-            if box is None:
+        if event.button() == Qt.RightButton:
+            at, self._right_at = self._right_at, None
+            if self._measuring:
+                self._measuring = False
+            elif at is not None:
                 self.menu.emit(event.globalPosition().toPoint())
-            else:
+        elif event.button() == Qt.MiddleButton:
+            self._drag_from = None
+            self.set_measure_mode(self.measure_mode)      # (its cursor back)
+        elif event.button() == Qt.LeftButton and self._measuring:
+            self._measuring = False
+        elif event.button() == Qt.LeftButton:
+            at, self._press_at, self._box_from = self._press_at, None, None
+            box, self.box = self.box, None
+            if box is not None:
                 self.zoom_to_box(box)
                 self.boxed.emit(box)
-            return
-        if event.button() == Qt.LeftButton and self._measuring:
-            self._measuring = False
-            return
-        if event.button() == Qt.LeftButton:
-            self._drag_from = None
-            self.unsetCursor()
-            at, self._press_at = self._press_at, None
-            if (at is not None and self.image is not None
+            elif (at is not None and self.image is not None
                     and (event.position() - at).manhattanLength() <= 3 and self.image_pos(at) is not None):
                 self.clicked.emit(self.image_xy((at.x() - self.offset.x()) / self.zoom,
                                                 (at.y() - self.offset.y()) / self.zoom))
@@ -471,8 +479,9 @@ class ImageCanvas(QWidget):
         if self._wants_measure(event):    # (the second press of a double click measures again)
             self.mousePressEvent(event)
             return
-        self.fit()
-        self.activated.emit()
+        if event.button() == Qt.LeftButton:
+            self.fit()
+            self.activated.emit()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape and self.box is not None:     # give the box up

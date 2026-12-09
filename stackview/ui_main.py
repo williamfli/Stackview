@@ -66,8 +66,9 @@ from .ui_dims import DimensionBar
 from .ui_merfish import GenesPanel, Merfish, SpotLayer
 
 OPEN_FILTER = "Image stacks (*.dax *.inf *.tif *.tiff *.zarr);;All files (*)"
-# the one channel drawn when an image stack opens (if it has a channel of that name): the
-# environment variable if set (empty: every channel), else settings.json "default_channel"
+# the one channel drawn when an image stack opens: the first of these names (a list, or names
+# separated by commas, e.g. "750,647,405") that it has a channel of; the environment variable
+# if set (empty: every channel), else settings.json "default_channel"
 DEFAULT_CHANNEL = os.environ.get("STACKVIEW_DEFAULT_CHANNEL")
 PREFETCH_SHARE = 0.75      # prefetch at most this share of the frame cache (the nearest frames)
 DRAG_PREVIEW_STEP = 2      # while a slider is dragged, draw every 2nd pixel when zoomed out
@@ -585,7 +586,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&View")
         fit = self._action(m, "&Fit to Window", self.fit_to_window, "Ctrl+0")
         m.addSeparator()
-        self.measure_action = self._action(m, "&Measure Tool (or Shift+Drag)", self.set_measure_mode, "Ctrl+M")
+        self.measure_action = self._action(m, "&Measure Tool (or Right Drag)", self.set_measure_mode, "Ctrl+M")
         self.measure_action.setCheckable(True)
         clear = self._action(m, "C&lear Measurement (Esc)", self.clear_measure)
         self.image_actions = [self.measure_action, clear, None, fit, *turns]    # the image's right-click menu
@@ -649,8 +650,8 @@ class MainWindow(QMainWindow):
         self.close_beside_action.setEnabled(self.beside.shown)
 
     def set_measure_mode(self, on):
-        """View > Measure Tool: a plain drag in the image measures instead of panning
-        (Shift+drag always measures)."""
+        """View > Measure Tool: a plain drag in the image measures instead of drawing a box
+        (a right drag or Shift+drag always measures)."""
         self.measure_action.setChecked(bool(on))
         for c in (self.canvas, self.canvas2):
             c.set_measure_mode(on)
@@ -659,15 +660,14 @@ class MainWindow(QMainWindow):
         self.canvas.clear_measure()
 
     def _image_menu(self, at):
-        """A right click in an image: the measure tool, fit and rotate (a right drag draws a
-        box: see box_contrast)."""
+        """A right click in an image: the measure tool, fit and rotate (a right drag measures)."""
         self._menu = menu = QMenu(self)
         for a in self.image_actions:
             menu.addAction(a) if a is not None else menu.addSeparator()
         menu.popup(at)
 
     def box_contrast(self, box):
-        """A box was drawn in an image (right drag; the canvas zoomed to it): each channel
+        """A box was drawn in an image (a drag; the canvas zoomed to it): each channel
         drawn gets the display range of ImageJ's first Auto click on its pixels in the box."""
         d = self.doc
         if d is None:
@@ -888,8 +888,10 @@ class MainWindow(QMainWindow):
         if keep:                      # same frame size and layout: same c, z, t, zoom and pan
             doc.set_position(*shown[1])
         names = doc.channel_names() if doc.composite else None
-        only = DEFAULT_CHANNEL if DEFAULT_CHANNEL is not None else str(self.settings.other.get("default_channel") or "")
-        if names and only in names:   # every image stack opens with only that channel drawn
+        only = DEFAULT_CHANNEL if DEFAULT_CHANNEL is not None else self.settings.other.get("default_channel") or ""
+        only = [str(n).strip() for n in (only.split(",") if isinstance(only, str) else only)]
+        only = next((n for n in only if n in (names or ())), None)
+        if only is not None:          # every image stack opens with only that channel drawn
             doc.set_active_channels([names.index(only)])
         doc.start_auto_ranges()
         if ranges is not None and not guess and not doc.uses_fixed_range and ranges[0] == len(doc.channels):

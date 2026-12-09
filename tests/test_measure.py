@@ -29,10 +29,10 @@ def win(qapp):
     w.close()
 
 
-def drag(canvas, a, b, mods=Qt.ShiftModifier):
-    QTest.mousePress(canvas, Qt.LeftButton, mods, a)
+def drag(canvas, a, b, mods=Qt.ShiftModifier, button=Qt.LeftButton):
+    QTest.mousePress(canvas, button, mods, a)
     QTest.mouseMove(canvas, b)
-    QTest.mouseRelease(canvas, Qt.LeftButton, mods, b)
+    QTest.mouseRelease(canvas, button, mods, b)
 
 
 def pixel(canvas, p):
@@ -52,7 +52,7 @@ def test_shift_drag_measures_without_panning(win):
     length = math.hypot(x1 - x0, y1 - y0)
     assert c.measure_text() == f"start ({x0}, {y0})  end ({x1}, {y1})  length {length:.2f} px"
     assert seen[0] == ((x0, y0), (x0, y0)) and seen[-1] == c.measure
-    drag(c, a + QPoint(5, 5), b - QPoint(5, 5), Qt.NoModifier)     # a plain drag pans, the line stays
+    drag(c, a + QPoint(5, 5), b - QPoint(5, 5), Qt.NoModifier, Qt.MiddleButton)     # a middle drag pans, the line stays
     assert c.offset != offset and c.measure == ((x0, y0), (x1, y1))
     c.setFocus()
     QTest.keyClick(c, Qt.Key_Escape)
@@ -137,21 +137,21 @@ def test_rotating_the_view_turns_the_display_and_keeps_the_images_pixels(win):
     assert c.rotation == 0 and pixel(c, p) == (x, y)
 
 
-def test_a_right_drag_boxes_zoom_and_contrast_and_a_right_click_offers_the_measure_tool(win):
+def test_a_drag_boxes_zoom_and_contrast_a_right_drag_measures_and_a_right_click_gives_the_menu(win):
     from stackview.contrast import auto_adjust, plane_stats
     assert win.open_path(ZARR1)
     c = win.canvas
     a, b = c.rect().center() - QPoint(150, 100), c.rect().center() - QPoint(70, 40)
     (x0, y0), (x1, y1) = pixel(c, a), pixel(c, b)
-    drag_right = lambda p, q: (QTest.mousePress(c, Qt.RightButton, Qt.NoModifier, p), QTest.mouseMove(c, q),
-                               QTest.mouseRelease(c, Qt.RightButton, Qt.NoModifier, q))
-    drag_right(a, b)
+    drag(c, a, b, Qt.NoModifier)
     mid = c._centre(((x0 + x1) // 2, (y0 + y1) // 2)) - QPointF(c.rect().center())
     assert c.box is None and mid.manhattanLength() < 2 * c.zoom + 2      # the box is in the middle
     assert c.zoom == pytest.approx(min(c.width() / (x1 - x0 + 1), c.height() / (y1 - y0 + 1)) / 3)
     part = win.doc.plane()[y0:y1 + 1, x0:x1 + 1]
     lo, hi = auto_adjust(plane_stats(part), 0)[1]
     assert win.doc.display_range() == (round(lo), round(hi))
-    drag_right(a, a)                                       # no drag: the menu
-    assert win.measure_action in win._menu.actions()
+    drag(c, a, b, Qt.NoModifier, Qt.RightButton)
+    assert c.measure == (pixel(c, a), pixel(c, b)) and not hasattr(win, "_menu")
+    drag(c, a, a, Qt.NoModifier, Qt.RightButton)           # no drag: the menu, the line stays
+    assert win.measure_action in win._menu.actions() and c.measure is not None
     win._menu.close()

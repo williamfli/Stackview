@@ -746,7 +746,7 @@ def test_the_dock_shows_the_mode_of_a_stack_to_hyperstack_in_color(win, gen):
 
 def test_every_image_opens_with_only_the_750_channel_drawn(win, monkeypatch):
     from stackview import ui_main
-    monkeypatch.setattr(ui_main, "DEFAULT_CHANNEL", "750")
+    monkeypatch.setattr(ui_main, "DEFAULT_CHANNEL", "800, 750,647")    # the first name the image has
     assert win.open_path(DAX1)
     assert ticks(win.channels) == "x.." and win.doc.shown_channels() == [0]
     win.set_display(mode="Composite", channels=[0, 1, 2])

@@ -94,9 +94,9 @@ def test_one_view_for_both_images(win):
     QTest.mouseDClick(win.canvas, Qt.LeftButton)          # (fit)
     win.canvas._zoom_about(QPointF(40, 30), 2.0)          # a wheel zoom on the left ...
     assert win.canvas2.zoom == win.canvas.zoom and win.canvas2.offset == win.canvas.offset and not win.canvas2.fitting
-    QTest.mousePress(win.canvas2, Qt.LeftButton, Qt.NoModifier, QPoint(50, 50))    # ... a pan on the right
+    QTest.mousePress(win.canvas2, Qt.MiddleButton, Qt.NoModifier, QPoint(50, 50))    # ... a pan on the right
     QTest.mouseMove(win.canvas2, QPoint(80, 70))
-    QTest.mouseRelease(win.canvas2, Qt.LeftButton, Qt.NoModifier, QPoint(80, 70))
+    QTest.mouseRelease(win.canvas2, Qt.MiddleButton, Qt.NoModifier, QPoint(80, 70))
     assert win.canvas.offset == win.canvas2.offset and win.canvas.zoom == win.canvas2.zoom
     assert wait_until(lambda: win.beside.canvas.area == win.canvas.area or win.canvas.step == 1)
     win.fit_to_window()

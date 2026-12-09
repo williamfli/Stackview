@@ -602,9 +602,9 @@ def test_canvas_mouse_events(win, gen):
     QApplication.sendEvent(c, wheel)
     assert c.zoom == pytest.approx(z0 * 1.25 ** 2) and not c.fitting
     before = QPointF(c.offset)
-    QTest.mousePress(c, Qt.LeftButton, Qt.NoModifier, QPoint(100, 100))
+    QTest.mousePress(c, Qt.MiddleButton, Qt.NoModifier, QPoint(100, 100))
     QTest.mouseMove(c, QPoint(130, 90))
-    QTest.mouseRelease(c, Qt.LeftButton, Qt.NoModifier, QPoint(130, 90))
+    QTest.mouseRelease(c, Qt.MiddleButton, Qt.NoModifier, QPoint(130, 90))
     assert (c.offset.x() - before.x(), c.offset.y() - before.y()) == pytest.approx((30, -10))
     QTest.mouseDClick(c, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
     assert c.fitting and c.zoom == pytest.approx(z0)
@@ -1169,9 +1169,9 @@ def test_working_in_the_image_restarts_auto(win, gen, gesture):
     assert wait_until(lambda: not win.loader.busy())  # the movie is prefetched
     reads = win.loader.reads                          # nothing is read again
     if gesture == "pan":
-        QTest.mousePress(c, Qt.LeftButton, Qt.NoModifier, QPoint(100, 100))
+        QTest.mousePress(c, Qt.MiddleButton, Qt.NoModifier, QPoint(100, 100))
         QTest.mouseMove(c, QPoint(130, 90))
-        QTest.mouseRelease(c, Qt.LeftButton, Qt.NoModifier, QPoint(130, 90))
+        QTest.mouseRelease(c, Qt.MiddleButton, Qt.NoModifier, QPoint(130, 90))
     elif gesture == "wheel":
         centre = QPointF(c.width() / 2, c.height() / 2)
         QApplication.sendEvent(c, QWheelEvent(centre, c.mapToGlobal(centre), QPoint(0, 0), QPoint(0, 120),
