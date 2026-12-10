@@ -42,8 +42,10 @@ from collections import OrderedDict
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFontMetrics, QKeyEvent, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QGridLayout, QInputDialog,
-                               QLabel, QMainWindow, QMenu, QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QDockWidget, QFileDialog, QGridLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QStyle, QVBoxLayout,
+                               QWidget)
 
 from . import browse, io_zarr, jobs, layout
 from . import hyperstack as hs
@@ -65,7 +67,6 @@ from .ui_contrast import ContrastPanel
 from .ui_dims import DimensionBar
 from .ui_merfish import GenesPanel, Merfish, SpotLayer
 
-OPEN_FILTER = "Image stacks (*.dax *.inf *.tif *.tiff *.zarr);;All files (*)"
 # the one channel drawn when an image stack opens: the first of these names (a list, or names
 # separated by commas, e.g. "750,647,405") that it has a channel of; the environment variable
 # if set (empty: every channel), else settings.json "default_channel"
@@ -162,31 +163,107 @@ class _Dock(QDockWidget):
         option.title = self.title.replace("&", "&&")
 
 
-class _OpenDialog(QFileDialog):
-    """File > Open's dialog, browsed at the experiment level: a .dax or .inf file, or a zarr
-    store picked as a whole. Open on a store, or a double-click on it (which enters the
-    folder), returns the store at once, so the dialog never shows a store's inside. Qt's own
-    dialog: the native one cannot be kept out of a folder."""
+class _OpenDialog(QDialog):
+    """File > Open's dialog: the folders and image stacks of a folder (browse.list_folder, as
+    the Files dock lists: a zarr store is one row, picked as a whole), listed on a thread of
+    its own with a "Listing..." bar meanwhile (a round folder on a share takes seconds, and
+    Qt's own file dialog many more). A double-click or Enter goes into a folder or picks a
+    stack; the path bar takes a folder or a stack typed or pasted. self.path: the stack picked."""
+    listed = Signal(int, str, object)     # (generation, folder, [(name, kind)] or the OSError)
 
     def __init__(self, parent, title, start):
-        super().__init__(parent, title, start, OPEN_FILTER)
-        self.setOption(QFileDialog.DontUseNativeDialog)
-        self.setFileMode(QFileDialog.ExistingFile)
-        self.store = None
-        self.directoryEntered.connect(self._take_store)
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(640, 520)
+        self.path = None
+        self.folder = None
+        self._gen = 0
+        self.path_edit = QLineEdit()
+        self.path_edit.returnPressed.connect(lambda: self._go(self.path_edit.text().strip().strip('"')))
+        up = QPushButton("Up")
+        up.setAutoDefault(False)
+        up.clicked.connect(lambda: self.show_folder(os.path.dirname(self.folder.rstrip("\\/"))))
+        self.rows = QListWidget()
+        self.rows.itemActivated.connect(lambda item: self._go(os.path.join(self.folder, item.text())))
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)           # (busy: a listing has no length known ahead)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.note = QLabel()
+        buttons = QDialogButtonBox(QDialogButtonBox.Open | QDialogButtonBox.Cancel)
+        for b in buttons.buttons():
+            b.setAutoDefault(False)       # (Enter in the path bar goes there; in the list it opens the row)
+        buttons.accepted.connect(self._open_row)
+        buttons.rejected.connect(self.reject)
+        top = QHBoxLayout()
+        top.addWidget(self.path_edit)
+        top.addWidget(up)
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.rows)
+        lay.addWidget(self.note)
+        lay.addWidget(buttons)
+        self.listed.connect(self._listed)
+        self.show_folder(start)
 
-    def accept(self):
-        files = self.selectedFiles()
-        if not (files and self._take_store(files[0])):
-            super().accept()
+    def show_folder(self, folder):
+        """List this folder (on a thread; the rows come when it is done)."""
+        self.folder = folder = os.path.normpath(folder)
+        self._gen += 1
+        self.path_edit.setText(folder)
+        self.rows.clear()
+        self.bar.show()
+        self.note.setText(f"Listing {os.path.basename(folder) or folder}...")
 
-    def _take_store(self, path):
-        root = find_store_root(path)
-        if root is None or self.store is not None:
-            return False
-        self.store = root
-        QDialog.accept(self)          # (QFileDialog.accept would go into the folder)
-        return True
+        def work(gen=self._gen):
+            try:
+                found = browse.list_folder(folder)
+            except OSError as e:
+                found = e
+            try:
+                self.listed.emit(gen, folder, found)
+            except RuntimeError:          # the dialog was closed meanwhile
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _listed(self, gen, folder, found):
+        if gen != self._gen:
+            return
+        self.bar.hide()
+        if isinstance(found, OSError):
+            self.note.setText(f"Cannot list {folder}: {found.strerror or found}")
+            return
+        style = self.style()
+        icons = {True: style.standardIcon(QStyle.SP_DirIcon), False: style.standardIcon(QStyle.SP_FileIcon)}
+        for name, kind in found:
+            item = QListWidgetItem(icons[kind == browse.DIR], name)
+            item.setData(Qt.UserRole, kind)
+            self.rows.addItem(item)
+        stacks = sum(kind != browse.DIR for _, kind in found)
+        self.note.setText(f"{stacks} image stack{'s' * (stacks != 1)}, {len(found) - stacks} "
+                          f"folder{'s' * (len(found) - stacks != 1)}")
+        if found:
+            self.rows.setCurrentRow(0)
+            self.rows.setFocus()
+
+    def _open_row(self):
+        item = self.rows.currentItem()
+        if item is not None:
+            self._go(os.path.join(self.folder, item.text()))
+
+    def _go(self, path):
+        """Into a folder; a stack (or a file of a zarr store) is the pick."""
+        if not path:
+            return
+        store = find_store_root(path)
+        if store is not None or (path.lower().endswith(browse.MOVIE_SUFFIXES) and os.path.isfile(path)):
+            self.path = store or path
+            self.accept()
+        elif os.path.isdir(path):
+            self.show_folder(path)
+        else:
+            self.note.setText(f"Not a folder or an image stack: {path}")
 
 
 def preload_openers():
@@ -745,12 +822,7 @@ class MainWindow(QMainWindow):
     def _pick_movie(self, title):
         """The path picked in an _OpenDialog, None if cancelled."""
         dlg = _OpenDialog(self, title, self._start_dir())
-        if dlg.exec() != QDialog.Accepted:
-            return None
-        if dlg.store is not None:
-            return dlg.store
-        files = dlg.selectedFiles()
-        return files[0] if files else None
+        return dlg.path if dlg.exec() == QDialog.Accepted else None
 
     def open_beside(self, path, done=None, ask_array=True):
         """Show the movie at `path` beside the movie shown, at its position and with its

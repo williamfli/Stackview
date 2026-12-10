@@ -155,3 +155,14 @@ def test_a_drag_boxes_zoom_and_contrast_a_right_drag_measures_and_a_right_click_
     drag(c, a, a, Qt.NoModifier, Qt.RightButton)           # no drag: the menu, the line stays
     assert win.measure_action in win._menu.actions() and c.measure is not None
     win._menu.close()
+
+
+def test_the_open_dialog_lists_a_folder_in_the_background_and_picks_a_store_whole(qapp):
+    from stackview.ui_main import _OpenDialog
+    dlg = _OpenDialog(None, "Open image stack", os.path.dirname(ZARR1))
+    assert dlg.bar.isVisibleTo(dlg) and dlg.rows.count() == 0          # listing: the bar, no rows yet
+    assert wait_until(lambda: dlg.rows.count() > 0) and not dlg.bar.isVisibleTo(dlg)
+    names = [dlg.rows.item(i).text() for i in range(dlg.rows.count())]
+    dlg.rows.setCurrentRow(names.index(os.path.basename(ZARR1)))
+    dlg._open_row()
+    assert dlg.result() == 1 and os.path.normpath(dlg.path) == os.path.normpath(ZARR1)
